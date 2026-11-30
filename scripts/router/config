@@ -1,0 +1,227 @@
+#!/bin/bash
+# Validate the configuration before generating operating-system files.
+
+sql_text() {
+    printf "CAST(X'%s' AS TEXT)" "$(printf '%s' "$1" | od -An -v -tx1 | tr -d ' \n')"
+}
+
+json_query() {
+    sqlite3 -batch -bail -noheader -separator '|' :memory: \
+        "WITH doc(j) AS (VALUES($(sql_text "$1"))) SELECT $2 FROM doc ${3:-};"
+}
+
+config_query() {
+    sqlite3 -batch -bail -noheader -separator '|' :memory: \
+        "WITH doc(j) AS (VALUES($CONFIG_SQL)) SELECT $1 FROM doc ${2:-};"
+}
+
+fail() { printf '%s\n' "$*" >&2; return 1; }
+
+valid_ip() {
+    local a b c d
+    [[ $1 =~ ^(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})$ ]] || return 1
+    a=$((10#${BASH_REMATCH[1]})); b=$((10#${BASH_REMATCH[2]}))
+    c=$((10#${BASH_REMATCH[3]})); d=$((10#${BASH_REMATCH[4]}))
+    (( a < 256 && b < 256 && c < 256 && d < 256 )) || return 1
+    IP_NUM=$((a << 24 | b << 16 | c << 8 | d))
+}
+
+valid_cidr() {
+    [[ $1 =~ ^([^/]+)/([0-9]|[12][0-9]|3[0-2])$ ]] || return 1
+    local address=${BASH_REMATCH[1]} mask
+    CIDR_PREFIX=${BASH_REMATCH[2]}
+    valid_ip "$address" || return 1
+    mask=$(( (0xffffffff << (32 - CIDR_PREFIX)) & 0xffffffff ))
+    CIDR_START=$((IP_NUM & mask))
+    CIDR_END=$((CIDR_START | (0xffffffff ^ mask)))
+    CIDR_HOST=$IP_NUM
+}
+
+as_ip() { printf '%d.%d.%d.%d' "$(($1 >> 24 & 255))" "$(($1 >> 16 & 255))" "$(($1 >> 8 & 255))" "$(($1 & 255))"; }
+
+valid_port() {
+    [[ $1 =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,14}$ && $1 != lo && $1 != jsb-* ]] &&
+        [[ " $2 " == *" $1 "* ]]
+}
+
+port_number() { [[ $1 =~ ^[1-9][0-9]{0,4}$ ]] && (( $1 <= 65535 )); }
+
+lan_rows() {
+    config_query "json_extract(value,'$.id'), json_extract(value,'$.name'), json_extract(value,'$.address'), coalesce(json_extract(value,'$.vlan'),0),
+      (SELECT group_concat(port.value, ' ') FROM json_each(lan.value,'$.ports') AS port),
+      json_extract(value,'$.dhcp.start'), json_extract(value,'$.dhcp.end')" \
+        ", json_each(j,'$.lan') AS lan"
+}
+
+route_rows() { config_query "json_extract(value,'$.network'), json_extract(value,'$.via'), json_extract(value,'$.zone')" ", json_each(j,'$.routes')"; }
+rule_rows() { config_query "json_extract(value,'$.source'), json_extract(value,'$.target'), json_extract(value,'$.protocol'), json_extract(value,'$.port')" ", json_each(j,'$.rules')"; }
+forward_rows() { config_query "json_extract(value,'$.protocol'), json_extract(value,'$.external'), json_extract(value,'$.target'), json_extract(value,'$.port')" ", json_each(j,'$.forwards')"; }
+reservation_rows() {
+    config_query "json_extract(l.value,'$.id'), json_extract(r.value,'$.mac'), json_extract(r.value,'$.address'), json_extract(r.value,'$.name')" \
+        ", json_each(j,'$.lan') AS l, json_each(l.value,'$.reservations') AS r"
+}
+
+validate_shape() {
+    local result
+    result=$(config_query "json_valid(j)") || return 1
+    [[ $result == 1 ]] || return 1
+    result=$(config_query "
+        json_type(j) = 'object'
+        AND json_type(j,'$.wan') = 'object'
+        AND json_type(j,'$.wan.port') = 'text'
+        AND json_type(j,'$.wan.mode') = 'text'
+        AND coalesce(json_type(j,'$.wan.nat'),'true') IN ('true','false')
+        AND json_type(j,'$.lan') = 'array' AND json_array_length(j,'$.lan') BETWEEN 1 AND 16
+        AND coalesce(json_type(j,'$.dns'),'array') = 'array' AND coalesce(json_array_length(j,'$.dns'),0) <= 4
+        AND coalesce(json_type(j,'$.rules'),'array') = 'array' AND coalesce(json_array_length(j,'$.rules'),0) <= 64
+        AND coalesce(json_type(j,'$.forwards'),'array') = 'array' AND coalesce(json_array_length(j,'$.forwards'),0) <= 64
+        AND coalesce(json_type(j,'$.routes'),'array') = 'array' AND coalesce(json_array_length(j,'$.routes'),0) <= 64
+        AND NOT EXISTS (SELECT 1 FROM json_tree(j) WHERE type = 'text' AND
+          (length(atom) > 120 OR instr(atom,char(0)) OR instr(atom,char(10)) OR instr(atom,char(13)) OR instr(atom,'|')
+          OR (key IS NOT 'name' AND atom GLOB '*[^A-Za-z0-9 _.:/-]*')))
+        AND NOT EXISTS (SELECT 1 FROM json_tree(j) WHERE typeof(key)='text' GROUP BY parent,key HAVING count(*) > 1)
+        AND NOT EXISTS (SELECT 1 FROM json_each(j,'$.lan') AS l WHERE l.type != 'object' OR
+          coalesce(json_type(l.value,'$.id'),'') != 'text' OR coalesce(json_type(l.value,'$.name'),'') != 'text'
+          OR coalesce(json_type(l.value,'$.address'),'') != 'text'
+          OR coalesce(json_type(l.value,'$.vlan'),'integer') != 'integer'
+          OR coalesce(json_type(l.value,'$.dhcp'),'null') NOT IN ('null','object')
+          OR (json_type(l.value,'$.dhcp') = 'object' AND (coalesce(json_type(l.value,'$.dhcp.start'),'') != 'text'
+              OR coalesce(json_type(l.value,'$.dhcp.end'),'') != 'text'))
+          OR coalesce(json_type(l.value,'$.reservations'),'array') != 'array'
+          OR coalesce(json_array_length(l.value,'$.reservations'),0) > 64
+          OR coalesce(json_type(l.value,'$.ports'),'') != 'array'
+          OR json_array_length(l.value,'$.ports') NOT BETWEEN 1 AND 8
+          OR EXISTS (SELECT 1 FROM json_each(l.value,'$.ports') AS p WHERE p.type != 'text' OR p.value GLOB '* *'))") || return 1
+    [[ $result == 1 ]]
+}
+
+validate_config() {
+    local interfaces=$2 id name cidr vlan ports start end port key previous lan_rows_text
+    local wan_start=-1 wan_end=-1 pool_start address dns_rows
+    CONFIG_SQL=$(sql_text "$1")
+    validate_shape || { fail 'Format de configuració incorrecte.'; return 1; }
+    IFS='|' read -r WAN_PORT WAN_MODE WAN_ADDRESS WAN_GATEWAY WAN_NAT < <(
+        config_query "json_extract(j,'$.wan.port'),json_extract(j,'$.wan.mode'),json_extract(j,'$.wan.address'),json_extract(j,'$.wan.gateway'),coalesce(json_extract(j,'$.wan.nat'),1)")
+    valid_port "$WAN_PORT" "$interfaces" || { fail 'Tria una interfície WAN disponible.'; return 1; }
+    case $WAN_MODE in
+        dhcp) ;;
+        static)
+            valid_cidr "$WAN_ADDRESS" && (( CIDR_HOST > CIDR_START && CIDR_HOST < CIDR_END )) &&
+                valid_ip "$WAN_GATEWAY" && (( IP_NUM > CIDR_START && IP_NUM < CIDR_END && IP_NUM != CIDR_HOST )) ||
+                { fail 'Adreça o passarel·la WAN incorrecta.'; return 1; }
+            wan_start=$CIDR_START; wan_end=$CIDR_END
+            ;;
+        *) fail 'Mode WAN desconegut.'; return 1 ;;
+    esac
+    declare -gA LAN_DEVICE=() LAN_NETWORK=() LAN_START=() LAN_END=() LAN_IP=() DHCP_START=() DHCP_END=() LAN_ROUTE_NETS=()
+    declare -ga LAN_IDS=()
+    local -A used=() bridge_ports=()
+    lan_rows_text=$(lan_rows) || return 1
+    while IFS='|' read -r id name cidr vlan ports start end; do
+        [[ $id =~ ^[a-z0-9][a-z0-9-]{0,9}$ && $name =~ [^[:space:]] && -z ${LAN_DEVICE[$id]+set} ]] ||
+            { fail 'Cada xarxa necessita un identificador únic i un nom.'; return 1; }
+        [[ $vlan =~ ^[0-9]{1,4}$ ]] && (( vlan <= 4094 )) && [[ $vlan == 0 || $ports != *' '* ]] ||
+            { fail 'Una VLAN etiquetada necessita un port i un VID entre 1 i 4094.'; return 1; }
+        for port in $ports; do
+            valid_port "$port" "$interfaces" && [[ $port != "$WAN_PORT" ]] ||
+                { fail "Port LAN incorrecte: $port."; return 1; }
+            key=$port/$vlan
+            [[ -z ${used[$key]+set} ]] || { fail "Port o VLAN repetit: $key."; return 1; }
+            used[$key]=1
+            if [[ $ports == *' '* ]]; then bridge_ports[$port]=1; fi
+        done
+        valid_cidr "$cidr" && (( CIDR_HOST > CIDR_START && CIDR_HOST < CIDR_END )) ||
+            { fail "Adreça LAN incorrecta: $name."; return 1; }
+        if (( CIDR_START <= wan_end && CIDR_END >= wan_start )); then fail 'La WAN se solapa amb la LAN.'; return 1; fi
+        for previous in "${LAN_IDS[@]}"; do
+            if (( CIDR_START <= LAN_END[$previous] && CIDR_END >= LAN_START[$previous] )); then
+                fail 'Les subxarxes LAN se solapen.'; return 1
+            fi
+        done
+        if [[ -n $start || -n $end ]]; then
+            valid_ip "$start" || { fail "Inici DHCP incorrecte: $name."; return 1; }
+            pool_start=$IP_NUM
+            valid_ip "$end" && (( pool_start > CIDR_START && IP_NUM < CIDR_END && pool_start <= IP_NUM &&
+                (CIDR_HOST < pool_start || CIDR_HOST > IP_NUM) )) ||
+                { fail "Rang DHCP fora de la subxarxa o inclou la IP del router: $name."; return 1; }
+            DHCP_START[$id]=$pool_start; DHCP_END[$id]=$IP_NUM
+        fi
+        LAN_IDS+=("$id")
+        LAN_DEVICE[$id]=$ports
+        if [[ $vlan != 0 || $ports == *' '* ]]; then LAN_DEVICE[$id]=jsb-$id; fi
+        LAN_NETWORK[$id]="$(as_ip "$CIDR_START")/$CIDR_PREFIX"
+        LAN_START[$id]=$CIDR_START; LAN_END[$id]=$CIDR_END; LAN_IP[$id]=$CIDR_HOST
+    done <<< "$lan_rows_text"
+    for key in "${!used[@]}"; do
+        port=${key%/*}
+        if [[ $key != */0 && -n ${bridge_ports[$port]+set} ]]; then
+            fail 'Un port que pertany a un bridge no pot allotjar una VLAN etiquetada.'; return 1
+        fi
+    done
+    dns_rows=$(config_query "value" ", json_each(j,'$.dns')") || return 1
+    while IFS= read -r address; do
+        [[ -z $address && -z $dns_rows ]] || valid_ip "$address" || { fail 'Servidor DNS incorrecte.'; return 1; }
+    done <<< "$dns_rows"
+    validate_rules && validate_reservations
+}
+
+validate_reservations() {
+    local rows id mac addr name
+    local -A macs=() addresses=()
+    rows=$(reservation_rows) || return 1
+    if [[ -z $rows ]]; then return 0; fi
+    while IFS='|' read -r id mac addr name; do
+        mac=${mac,,}
+        [[ $mac =~ ^([0-9a-f]{2}:){5}[0-9a-f]{2}$ && -n ${DHCP_START[$id]+set} &&
+           -z ${macs[$mac]+set} && ( -z $name || $name =~ ^[A-Za-z0-9][A-Za-z0-9-]{0,62}$ ) ]] &&
+           valid_ip "$addr" && [[ -z ${addresses[$addr]+set} ]] &&
+           (( IP_NUM > LAN_START[$id] && IP_NUM < LAN_END[$id] && IP_NUM != LAN_IP[$id] &&
+              (IP_NUM < DHCP_START[$id] || IP_NUM > DHCP_END[$id]) )) ||
+               { fail 'Cada reserva DHCP necessita una MAC única i una IP de la seua LAN fora del rang dinàmic.'; return 1; }
+        macs[$mac]=1; addresses[$addr]=1
+    done <<< "$rows"
+}
+
+validate_rules() {
+    local rules forwards routes id key route gateway zone target proto number port found
+    local -A seen_routes=() seen_forwards=()
+    rules=$(rule_rows) && forwards=$(forward_rows) && routes=$(route_rows) ||
+        { fail 'Regles o rutes amb format incorrecte.'; return 1; }
+    if [[ -n $rules ]]; then
+        while IFS='|' read -r zone target proto number; do
+            [[ -n $zone && -n $target && -n ${LAN_DEVICE[$zone]+set} && -n ${LAN_DEVICE[$target]+set} &&
+                $zone != "$target" ]] && { [[ $proto == any && -z $number ]] ||
+                    { [[ $proto == tcp || $proto == udp ]] && port_number "$number"; }; } ||
+                { fail 'Regla entre xarxes incorrecta.'; return 1; }
+        done <<< "$rules"
+    fi
+    if [[ -n $forwards ]]; then
+        while IFS='|' read -r proto number target port; do
+            [[ $proto == tcp || $proto == udp ]] && port_number "$number" && port_number "$port" && valid_ip "$target" ||
+                { fail 'Redirecció de port incorrecta.'; return 1; }
+            key=$proto/$number
+            [[ -z ${seen_forwards[$key]+set} ]] || { fail 'Port extern duplicat.'; return 1; }
+            seen_forwards[$key]=1
+            found=0
+            for id in "${LAN_IDS[@]}"; do
+                if (( IP_NUM > LAN_START[$id] && IP_NUM < LAN_END[$id] && IP_NUM != LAN_IP[$id] )); then found=1; fi
+            done
+            (( found )) || { fail 'La destinació de la redirecció ha de ser un equip de la LAN.'; return 1; }
+        done <<< "$forwards"
+    fi
+    if [[ -n $routes ]]; then
+        while IFS='|' read -r route gateway zone; do
+            valid_cidr "$route" && (( CIDR_PREFIX > 0 && CIDR_HOST == CIDR_START )) &&
+                [[ -n $zone && -n ${LAN_DEVICE[$zone]+set} && -z ${seen_routes[$route]+set} ]] &&
+                valid_ip "$gateway" && (( IP_NUM > LAN_START[$zone] && IP_NUM < LAN_END[$zone] && IP_NUM != LAN_IP[$zone] )) ||
+                { fail 'Ruta estàtica o passarel·la incorrecta.'; return 1; }
+            seen_routes[$route]=1
+            for id in "${LAN_IDS[@]}"; do
+                if (( CIDR_START <= LAN_END[$id] && CIDR_END >= LAN_START[$id] )); then
+                    fail 'La ruta estàtica se solapa amb una LAN local.'; return 1
+                fi
+            done
+            LAN_ROUTE_NETS[$zone]+=", $route"
+        done <<< "$routes"
+    fi
+}

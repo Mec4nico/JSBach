@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="ca">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>JSBach · Panell del router</title>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <aside class="sidebar">
+    <a class="brand" href="#overview">
+      <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
+      <span><strong>JSBach</strong><small>Panell del router</small></span>
+    </a>
+    <nav aria-label="Seccions del router">
+      <button class="nav-item" type="button" data-view="overview" aria-current="page"><span aria-hidden="true">▦</span> Visió general</button>
+      <button class="nav-item" type="button" data-view="network"><span aria-hidden="true">◇</span> Xarxa</button>
+      <button class="nav-item" type="button" data-view="policy"><span aria-hidden="true">⬡</span> Tallafoc i rutes</button>
+      <button class="nav-item" type="button" data-view="activity"><span aria-hidden="true">◷</span> Activitat</button>
+    </nav>
+    <div class="side-status"><span class="status-dot" aria-hidden="true"></span><span id="side-mode">Connectant al router</span></div>
+  </aside>
+
+  <main class="workspace">
+    <header class="topbar">
+      <span id="breadcrumb">Administració del router</span>
+      <div class="top-actions">
+        <span class="pill" id="service-state">Connectant</span>
+        <button type="button" class="button quiet" id="refresh">Actualitza</button>
+      </div>
+    </header>
+    <div class="notice" id="notice" role="status" hidden></div>
+    <div class="notice pending" id="pending" hidden>
+      <div><strong>Canvi pendent de confirmar</strong><p id="pending-time"></p></div>
+      <div class="actions">
+        <button type="button" class="button quiet" id="revert">Reverteix</button>
+        <button type="button" class="button primary" id="confirm">Confirma el canvi</button>
+      </div>
+    </div>
+
+    <section class="view" data-page="overview">
+      <div class="hero">
+        <div>
+          <h1>Visió general</h1>
+          <p id="hero-summary">Connecta les interfícies WAN i LAN per començar.</p>
+          <button type="button" class="button primary" data-view="network">Gestiona la xarxa <span aria-hidden="true">→</span></button>
+        </div>
+        <div class="topology" aria-label="Esquema de connexió WAN, router i LAN">
+          <span class="node"><b aria-hidden="true">↗</b><small>WAN</small></span>
+          <span class="node core"><b aria-hidden="true">◇</b><small>JSBach</small></span>
+          <span class="node"><b aria-hidden="true">▦</b><small>LAN</small></span>
+        </div>
+      </div>
+      <div class="metrics">
+        <article class="card metric"><span>Interfícies detectades</span><strong id="count-interfaces">—</strong></article>
+        <article class="card metric"><span>Xarxes LAN</span><strong id="count-networks">—</strong></article>
+        <article class="card metric"><span>Concessions DHCP</span><strong id="count-leases">—</strong></article>
+      </div>
+      <article class="card">
+        <header class="card-head"><h2>Interfícies</h2><button type="button" class="button quiet" data-view="network">Configura</button></header>
+        <div class="table-wrap"><table>
+          <thead><tr><th>Interfície</th><th>Funció</th><th>IPv4</th><th>Enllaç</th></tr></thead>
+          <tbody id="interfaces"></tbody>
+        </table></div>
+      </article>
+      <article class="card">
+        <header class="card-head"><h2>Clients DHCP</h2></header>
+        <div class="table-wrap"><table>
+          <thead><tr><th>Equip</th><th>Adreça</th><th>MAC</th><th>Caduca</th></tr></thead>
+          <tbody id="leases"></tbody>
+        </table></div>
+      </article>
+    </section>
+
+    <section class="view" data-page="network" hidden>
+      <header class="page-heading"><div><h1>Xarxa</h1><p>Assigna els ports físics i configura les subxarxes.</p></div><button type="button" class="button primary review">Revisa els canvis</button></header>
+      <article class="card padded">
+        <h2>Connexió WAN</h2>
+        <div class="fields">
+          <label>Interfície <select id="wan-port"></select></label>
+          <label>Mode IPv4 <select id="wan-mode"><option value="dhcp">Automàtic (DHCP)</option><option value="static">Adreça estàtica</option></select></label>
+        </div>
+        <div class="fields" id="wan-static" hidden>
+          <label>Adreça IPv4 i prefix <input id="wan-address" placeholder="192.0.2.10/24"></label>
+          <label>Passarel·la <input id="wan-gateway" placeholder="192.0.2.1"></label>
+        </div>
+        <label class="check"><input type="checkbox" id="wan-nat" checked> NAT de sortida per a les xarxes LAN</label>
+      </article>
+      <article class="card padded">
+        <header class="section-head"><div><h2>LAN i VLAN</h2><p>Un port per a una xarxa directa, diversos per a un bridge.</p></div><button type="button" class="button secondary" id="add-lan">Afegeix LAN</button></header>
+        <div id="lan-list"></div>
+      </article>
+      <article class="card padded">
+        <h2>DNS ascendent</h2>
+        <label>Servidors IPv4 separats per comes <input id="dns" placeholder="DNS del sistema si deixes el camp buit"></label>
+      </article>
+      <article class="card padded">
+        <header class="section-head"><div><h2>Còpia de configuració</h2><p>Baixa el document actual o carrega una còpia per revisar-la.</p></div>
+        <div class="actions"><button type="button" class="button quiet" id="export">Descarrega JSON</button><label class="button secondary import">Importa JSON <input type="file" id="import" accept=".json,application/json"></label></div></header>
+      </article>
+    </section>
+
+    <section class="view" data-page="policy" hidden>
+      <header class="page-heading"><div><h1>Tallafoc i rutes</h1><p>Permet el trànsit necessari entre xarxes i publica serveis des de la WAN.</p></div><button type="button" class="button primary review">Revisa els canvis</button></header>
+      <article class="card padded">
+        <header class="section-head"><div><h2>Permisos entre LAN</h2><p>El trànsit entre xarxes queda bloquejat per defecte.</p></div><button type="button" class="button secondary" data-add="rules">Afegeix permís</button></header>
+        <div id="rules"></div>
+      </article>
+      <article class="card padded">
+        <header class="section-head"><div><h2>Redirecció de ports</h2><p>Envia un port de la WAN a un equip concret de la LAN.</p></div><button type="button" class="button secondary" data-add="forwards">Afegeix redirecció</button></header>
+        <div id="forwards"></div>
+      </article>
+      <article class="card padded">
+        <header class="section-head"><div><h2>Rutes estàtiques</h2><p>Indica quina passarel·la de la LAN coneix la xarxa de destinació.</p></div><button type="button" class="button secondary" data-add="routes">Afegeix ruta</button></header>
+        <div id="routes"></div>
+      </article>
+    </section>
+
+    <section class="view" data-page="activity" hidden>
+      <header class="page-heading"><div><h1>Activitat</h1><p>Consulta les rutes IPv4 detectades i l’historial de canvis.</p></div></header>
+      <article class="card">
+        <header class="card-head"><h2>Rutes actives</h2></header>
+        <div class="table-wrap"><table><thead><tr><th>Destinació</th><th>Passarel·la</th><th>Interfície</th></tr></thead><tbody id="live-routes"></tbody></table></div>
+      </article>
+      <article class="card">
+        <header class="card-head"><h2>Últims canvis</h2></header>
+        <div class="table-wrap"><table><thead><tr><th>Hora</th><th>Usuari</th><th>Acció</th></tr></thead><tbody id="events"></tbody></table></div>
+      </article>
+    </section>
+  </main>
+
+  <template id="lan-template">
+    <section class="item lan-edit">
+      <div class="item-head"><strong>Subxarxa LAN</strong><button type="button" class="button quiet remove">Elimina</button></div>
+      <div class="fields">
+        <label>Nom <input data-field="name" placeholder="Convidats"></label>
+        <label>Identificador <input data-field="id" placeholder="convidats" maxlength="10"></label>
+        <label>Ports separats per comes <input data-field="ports" list="interface-names" placeholder="eno2, eno3"></label>
+        <label>IPv4 del router i prefix <input data-field="address" placeholder="192.168.10.1/24"></label>
+        <label>VID <input data-field="vlan" type="number" min="0" max="4094" placeholder="0 per a LAN sense etiqueta"></label>
+      </div>
+      <details class="dhcp">
+        <summary>Servidor DHCP</summary>
+        <label class="check"><input data-field="dhcp" type="checkbox"> Assigna adreces per DHCP</label>
+        <div class="fields">
+          <label>Inici del rang <input data-field="start" placeholder="192.168.10.50"></label>
+          <label>Final del rang <input data-field="end" placeholder="192.168.10.199"></label>
+        </div>
+        <label>Reserves DHCP <textarea data-field="reservations" rows="3" placeholder="02:00:00:00:00:10, 192.168.10.10, impressora"></textarea></label>
+        <small class="field-help">Una reserva per línia amb MAC, IP fora del rang i nom opcional.</small>
+      </details>
+    </section>
+  </template>
+  <datalist id="interface-names"></datalist>
+
+  <dialog id="review-dialog">
+    <h2>Aplica els canvis de xarxa</h2>
+    <p>El pla ha superat la validació. Després d’aplicar-lo, tindràs 120 segons per confirmar que encara pots accedir al router.</p>
+    <div class="actions">
+      <button type="button" class="button quiet" id="cancel">Cancel·la</button>
+      <button type="button" class="button primary" id="apply">Aplica el pla</button>
+    </div>
+  </dialog>
+</body>
+</html>

@@ -1,0 +1,12 @@
+[Unit]
+Description=Restore confirmed JSBach router configuration
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/jsbach-router --boot
+TimeoutStartSec=180
+
+[Install]
+WantedBy=multi-user.target

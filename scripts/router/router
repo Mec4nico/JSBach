@@ -1,0 +1,99 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+
+HERE=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+source "$HERE/config"
+source "$HERE/render"
+source "$HERE/runtime"
+source "$HERE/state"
+
+STATE_DIR=/var/lib/jsbach
+LEASE_DIR=/var/lib/jsbach-dns
+DATABASE=$STATE_DIR/jsbach.db
+NETPLAN_FILE=/etc/netplan/99-jsbach-router.yaml
+DNS_FILE=/etc/jsbach/dnsmasq.conf
+
+error_json() {
+    sqlite3 -batch -bail :memory: "SELECT json_object('ok',json('false'),'error',$(sql_text "$1"));"
+}
+
+process_request() {
+    local request=$1 action revision candidate message
+    action=$(json_query "$request" "CASE WHEN json_valid(j) THEN json_extract(j,'$.action') END") || action=
+    if [[ $action == status ]]; then status_json; return; fi
+    revision=$(json_query "$request" "CASE WHEN json_valid(j) THEN json_extract(j,'$.revision') END") || revision=
+    if [[ $revision != "$REVISION" ]]; then error_json 'La configuració ha canviat. Torna a carregar la pàgina.'; return; fi
+    case $action in
+        review|apply)
+            if [[ -n $PENDING ]]; then error_json 'Ja hi ha una aplicació pendent de confirmar.'; return; fi
+            candidate=$(json_query "$request" "json_extract(j,'$.config')") || candidate=
+            if [[ -z $candidate ]]; then error_json 'Falta la configuració.'; return; fi
+            if ! message=$(validate_config "$candidate" "$(available_ports)" 2>&1); then
+                error_json "$message"; return
+            fi
+            if ! check_runtime "$candidate" >&2; then
+                error_json 'Netplan, nftables o dnsmasq han rebutjat el pla. Consulta el registre del servidor.'; return
+            fi
+            if [[ $action == review ]]; then printf '%s\n' '{"ok":true,"reviewed":true}'; return; fi
+            if ! save_candidate "$candidate"; then error_json 'No s’ha pogut desar el canvi pendent.'; return; fi
+            if ! configure_runtime "$candidate" "$FORWARD_BEFORE" apply >&2; then
+                rollback apply_failed >&2 || true
+                error_json 'No s’ha pogut aplicar el canvi. Consulta l’estat i el registre del servidor.'; return
+            fi
+            # Give the operator a full confirmation window after successful activation.
+            db "UPDATE router_state SET deadline=strftime('%s','now')+120 WHERE id=1;"
+            ;;
+        confirm|revert)
+            if [[ -z $PENDING ]]; then error_json 'No hi ha cap canvi pendent.'; return; fi
+            if [[ $action == confirm && $DEADLINE -gt $(date +%s) ]]; then
+                update_state 'active=pending, pending=NULL, deadline=NULL' confirmed
+            elif ! rollback reverted >&2; then
+                error_json 'No s’ha pogut revertir encara. Consulta el registre del servidor.'; return
+            fi
+            ;;
+        *) error_json 'Acció desconeguda.'; return ;;
+    esac
+    status_json
+}
+
+if (( EUID != 0 )); then printf '%s\n' 'Cal executar jsbach-router com a root.' >&2; exit 1; fi
+exec 9>"$STATE_DIR/router.lock"
+flock -w 10 9
+init_state
+read_state
+
+case ${1:-} in
+    --firewall-boot)
+        CONFIG_TO_LOAD=${PENDING:-$ACTIVE}
+        if [[ $CONFIG_TO_LOAD != null ]]; then load_boot_firewall "$CONFIG_TO_LOAD"; fi
+        ;;
+    --reset)
+        ACTOR=console
+        if [[ $ACTIVE != null || -n $PENDING ]]; then
+            configure_runtime null "$FORWARD_BEFORE" rollback
+            update_state "active='null', pending=NULL, deadline=NULL, forwarding_before=NULL" reset
+        fi
+        ;;
+    --expire|--boot)
+        ACTOR=systemd
+        if [[ -n $PENDING && ( $1 == --boot || $DEADLINE -le $(date +%s) ) ]]; then
+            rollback expired
+        elif [[ $1 == --boot && $ACTIVE != null ]]; then
+            configure_runtime "$ACTIVE" "$FORWARD_BEFORE" boot
+        elif [[ $1 == --expire && -n $PENDING ]]; then
+            refresh_wan_addresses "$PENDING"
+        elif [[ $1 == --expire && $ACTIVE != null ]]; then
+            refresh_wan_addresses "$ACTIVE"
+        fi
+        ;;
+    '')
+        IFS= read -r -n 80 ACTOR || exit 1
+        [[ $ACTOR =~ ^[A-Za-z0-9_.-]{1,64}$ ]] || exit 1
+        REQUEST=$(head -c 32769)
+        if (( ${#REQUEST} > 32768 )); then error_json 'La sol·licitud és massa gran.'; exit 0; fi
+        process_request "$REQUEST"
+        ;;
+    *) exit 2 ;;
+esac

@@ -1,0 +1,161 @@
+#!/bin/bash
+# Render Netplan, nftables and dnsmasq files from validated router settings.
+
+lan_addresses() {
+    local id=$1 address=$2 network via zone route_header=
+    printf '      dhcp4: false\n      dhcp6: false\n      accept-ra: false\n      link-local: []\n'
+    if [[ -n $address ]]; then printf '      addresses: ["%s"]\n' "$address"; fi
+    while IFS='|' read -r network via zone; do
+        [[ -n $network && $zone == "$id" ]] || continue
+        if [[ -z $route_header ]]; then printf '      routes:\n'; route_header=yes; fi
+        printf '        - to: "%s"\n          via: "%s"\n' "$network" "$via"
+    done <<< "$(route_rows)"
+}
+
+netplan_config() {
+    local rows id name address vlan ports start end port dns_list= item csv
+    local -A ethernets=() bridges=() vlans=() emitted=()
+    rows=$(lan_rows)
+    printf 'network:\n  version: 2\n  ethernets:\n'
+    printf '    "%s":\n      dhcp6: false\n      accept-ra: false\n' "$WAN_PORT"
+    if [[ $WAN_MODE == dhcp ]]; then
+        printf '      dhcp4: true\n'
+    else
+        printf '      dhcp4: false\n      addresses: ["%s"]\n      routes:\n        - to: default\n          via: "%s"\n' \
+            "$WAN_ADDRESS" "$WAN_GATEWAY"
+        while IFS= read -r item; do
+            if [[ -n $item ]]; then dns_list+="${dns_list:+, }\"$item\""; fi
+        done <<< "$(config_query "value" ", json_each(j,'$.dns')")"
+        if [[ -n $dns_list ]]; then printf '      nameservers:\n        addresses: [%s]\n' "$dns_list"; fi
+    fi
+    while IFS='|' read -r id name address vlan ports start end; do
+        if [[ $vlan != 0 ]]; then
+            vlans[$id]=$vlan
+        elif [[ $ports == *' '* ]]; then
+            bridges[$id]=1
+        else
+            ethernets[$ports]=$id
+        fi
+    done <<< "$rows"
+    while IFS='|' read -r id name address vlan ports start end; do
+        for port in $ports; do
+            [[ -z ${emitted[$port]+set} ]] || continue
+            emitted[$port]=1
+            printf '    "%s":\n' "$port"
+            local plain=${ethernets[$port]:-}
+            local plain_addr=
+            if [[ -n $plain ]]; then
+                plain_addr=$(config_query "json_extract(value,'$.address')" ", json_each(j,'$.lan') WHERE json_extract(value,'$.id') = '$plain'")
+            fi
+            lan_addresses "$plain" "$plain_addr"
+        done
+    done <<< "$rows"
+    if (( ${#bridges[@]} )); then
+        printf '  bridges:\n'
+        while IFS='|' read -r id name address vlan ports start end; do
+            [[ -n ${bridges[$id]+set} ]] || continue
+            csv=
+            for port in $ports; do csv+="${csv:+, }\"$port\""; done
+            printf '    "%s":\n      interfaces: [%s]\n' "${LAN_DEVICE[$id]}" "$csv"
+            lan_addresses "$id" "$address"
+        done <<< "$rows"
+    fi
+    if (( ${#vlans[@]} )); then
+        printf '  vlans:\n'
+        while IFS='|' read -r id name address vlan ports start end; do
+            [[ -n ${vlans[$id]+set} ]] || continue
+            printf '    "%s":\n      id: %s\n      link: "%s"\n' "${LAN_DEVICE[$id]}" "$vlan" "$ports"
+            lan_addresses "$id" "$address"
+        done <<< "$rows"
+    fi
+}
+
+zone_prefixes() {
+    local id=$1
+    if [[ -n ${LAN_ROUTE_NETS[$id]:-} ]]; then
+        printf '{ %s%s }' "${LAN_NETWORK[$id]}" "${LAN_ROUTE_NETS[$id]}"
+    else
+        printf '%s' "${LAN_NETWORK[$id]}"
+    fi
+}
+
+firewall_config() {
+    local id device lan_set= source target proto external port suffix= wan_address
+    for id in "${LAN_IDS[@]}"; do lan_set+="${lan_set:+, }\"${LAN_DEVICE[$id]}\""; done
+    printf 'table inet jsbach {\n'
+    if [[ $WAN_MODE == dhcp ]]; then
+        printf '  set wan_ipv4 { type ipv4_addr; }\n'
+        wan_address=@wan_ipv4
+    else
+        wan_address=${WAN_ADDRESS%/*}
+    fi
+    printf '  chain input {\n    type filter hook input priority filter; policy accept;\n'
+    printf '    iifname "%s" ct state established,related accept\n' "$WAN_PORT"
+    if [[ $WAN_MODE == dhcp ]]; then
+        printf '    iifname "%s" udp sport 67 udp dport 68 accept\n' "$WAN_PORT"
+    fi
+    printf '    iifname "%s" drop\n  }\n' "$WAN_PORT"
+    printf '  chain forward {\n    type filter hook forward priority filter; policy accept;\n'
+    printf '    iifname { %s, "%s" } ct state established,related accept\n' "$lan_set" "$WAN_PORT"
+    for id in "${LAN_IDS[@]}"; do
+        printf '    iifname "%s" oifname "%s" ip saddr %s accept\n' \
+            "${LAN_DEVICE[$id]}" "$WAN_PORT" "$(zone_prefixes "$id")"
+    done
+    while IFS='|' read -r source target proto port; do
+        [[ -n $source ]] || continue
+        suffix=
+        if [[ $proto != any ]]; then suffix=" $proto dport $port"; fi
+        printf '    iifname "%s" oifname "%s" ip saddr %s ip daddr %s%s accept\n' \
+            "${LAN_DEVICE[$source]}" "${LAN_DEVICE[$target]}" "$(zone_prefixes "$source")" "$(zone_prefixes "$target")" "$suffix"
+    done <<< "$(rule_rows)"
+    while IFS='|' read -r proto external target port; do
+        [[ -n $proto ]] || continue
+        valid_ip "$target"
+        for id in "${LAN_IDS[@]}"; do
+            if (( IP_NUM > LAN_START[$id] && IP_NUM < LAN_END[$id] )); then
+                device=${LAN_DEVICE[$id]}
+                printf '    iifname "%s" oifname "%s" ct status dnat ip daddr %s %s dport %s accept\n' \
+                    "$WAN_PORT" "$device" "$target" "$proto" "$port"
+            fi
+        done
+    done <<< "$(forward_rows)"
+    printf '    iifname { %s } drop\n    oifname { %s } drop\n    iifname "%s" drop\n    oifname "%s" drop\n  }\n' \
+        "$lan_set" "$lan_set" "$WAN_PORT" "$WAN_PORT"
+    printf '  chain prerouting {\n    type nat hook prerouting priority dstnat; policy accept;\n'
+    while IFS='|' read -r proto external target port; do
+        [[ -n $proto ]] || continue
+        printf '    iifname "%s" ip daddr %s %s dport %s dnat ip to %s:%s\n' \
+            "$WAN_PORT" "$wan_address" "$proto" "$external" "$target" "$port"
+    done <<< "$(forward_rows)"
+    printf '  }\n  chain postrouting {\n    type nat hook postrouting priority srcnat; policy accept;\n'
+    if [[ $WAN_NAT == 1 ]]; then
+        for id in "${LAN_IDS[@]}"; do
+            printf '    iifname "%s" oifname "%s" ip saddr %s masquerade\n' \
+                "${LAN_DEVICE[$id]}" "$WAN_PORT" "$(zone_prefixes "$id")"
+        done
+    fi
+    printf '  }\n}\n'
+}
+
+dns_config() {
+    local id name cidr vlan ports start end server dns_list mac addr
+    printf 'bind-dynamic\nexcept-interface=lo\nno-dhcp-interface=%s\ndomain-needed\nbogus-priv\n' "$WAN_PORT"
+    printf 'user=jsbach-dns\ngroup=jsbach-dns\ndhcp-leasefile=%s/dnsmasq.leases\n' "${LEASE_DIR:-/var/lib/jsbach-dns}"
+    dns_list=$(config_query "value" ", json_each(j,'$.dns')")
+    if [[ -n $dns_list ]]; then
+        printf 'no-resolv\n'
+        while IFS= read -r server; do printf 'server=%s\n' "$server"; done <<< "$dns_list"
+    fi
+    while IFS='|' read -r id name cidr vlan ports start end; do
+        printf 'interface=%s\n' "${LAN_DEVICE[$id]}"
+        [[ -n $start ]] || continue
+        valid_cidr "$cidr"
+        printf 'dhcp-range=set:%s,%s,%s,%s,12h\n' "$id" "$start" "$end" "$(as_ip "$((0xffffffff ^ (CIDR_END ^ CIDR_START)))")"
+        printf 'dhcp-option=tag:%s,option:router,%s\ndhcp-option=tag:%s,option:dns-server,%s\n' \
+            "$id" "${cidr%/*}" "$id" "${cidr%/*}"
+    done <<< "$(lan_rows)"
+    while IFS='|' read -r id mac addr name; do
+        [[ -n $id ]] || continue
+        printf 'dhcp-host=%s,%s%s\n' "$mac" "$addr" "${name:+,$name}"
+    done <<< "$(reservation_rows)"
+}

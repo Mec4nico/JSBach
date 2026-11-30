@@ -1,0 +1,7 @@
+cgi-bin/** text eol=lf
+install/** text eol=lf
+scripts/** text eol=lf
+system/** text eol=lf
+dev/** text eol=lf
+tests/** text eol=lf
+*.db binary

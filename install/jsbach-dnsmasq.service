@@ -1,0 +1,11 @@
+[Unit]
+Description=JSBach LAN DHCP and DNS
+After=network.target
+ConditionPathExists=/etc/jsbach/dnsmasq.conf
+
+[Service]
+Type=forking
+RuntimeDirectory=jsbach-dnsmasq
+PIDFile=/run/jsbach-dnsmasq/dnsmasq.pid
+ExecStart=/usr/sbin/dnsmasq --pid-file=/run/jsbach-dnsmasq/dnsmasq.pid --conf-file=/etc/jsbach/dnsmasq.conf
+Restart=on-failure

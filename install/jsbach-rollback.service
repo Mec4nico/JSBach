@@ -1,0 +1,7 @@
+[Unit]
+Description=Revert unconfirmed JSBach router configuration
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/jsbach-router --expire
+TimeoutStartSec=180

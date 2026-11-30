@@ -1,0 +1,61 @@
+#!/bin/bash
+# Configuration history and pending changes share one SQLite transaction.
+
+db() { sqlite3 -batch -bail -noheader -cmd '.timeout 5000' "$DATABASE" "$1"; }
+
+init_state() {
+    db "CREATE TABLE IF NOT EXISTS router_state(
+        id INTEGER PRIMARY KEY CHECK(id=1),
+        revision INTEGER NOT NULL DEFAULT 0,
+        active TEXT NOT NULL DEFAULT 'null' CHECK(json_valid(active)),
+        pending TEXT CHECK(pending IS NULL OR json_valid(pending)),
+        deadline INTEGER,
+        forwarding_before INTEGER CHECK(forwarding_before IN (0,1)));
+      INSERT OR IGNORE INTO router_state(id) VALUES(1);
+      CREATE TABLE IF NOT EXISTS router_events(
+        id INTEGER PRIMARY KEY, stamp INTEGER NOT NULL, actor TEXT NOT NULL, action TEXT NOT NULL);"
+}
+
+event_sql() {
+    printf "INSERT INTO router_events(stamp,actor,action) VALUES(strftime('%%s','now'),%s,%s);
+      DELETE FROM router_events WHERE id <= (SELECT max(id)-250 FROM router_events);" \
+        "$(sql_text "$ACTOR")" "$(sql_text "$1")"
+}
+
+update_state() {
+    db "BEGIN IMMEDIATE; UPDATE router_state SET revision=revision+1, $1 WHERE id=1; $(event_sql "$2") COMMIT;"
+}
+
+read_state() {
+    IFS='|' read -r REVISION ACTIVE PENDING DEADLINE FORWARD_BEFORE < <(
+        db "SELECT revision,active,pending,deadline,forwarding_before FROM router_state WHERE id=1;")
+}
+
+status_json() {
+    local links routes leases
+    links=$(live_links 2>/dev/null) || links='[]'
+    routes=$(ip -j -4 route show 2>/dev/null) || routes='[]'
+    leases=$(leases_json) || leases='[]'
+    db "SELECT json_object('ok',json('true'),'revision',revision,'active',json(active),
+      'pending',json(pending),'deadline',deadline,'interfaces',json($(sql_text "$links")),
+      'routes',json($(sql_text "$routes")),'leases',json($(sql_text "$leases")),'events',json((
+        SELECT json_group_array(json_object('stamp', stamp,'actor',actor,'action',action))
+        FROM (SELECT stamp,actor,action FROM router_events ORDER BY id DESC LIMIT 30))))
+      FROM router_state WHERE id=1;"
+}
+
+rollback() {
+    configure_runtime "$ACTIVE" "$FORWARD_BEFORE" rollback || return 1
+    update_state "pending=NULL, deadline=NULL, forwarding_before=CASE WHEN active='null' THEN NULL ELSE forwarding_before END" "$1"
+}
+
+save_candidate() {
+    local candidate=$1
+    if [[ -z $FORWARD_BEFORE ]]; then
+        FORWARD_BEFORE=$(sysctl -n net.ipv4.ip_forward) || return 1
+    fi
+    [[ $FORWARD_BEFORE =~ ^[01]$ ]] || return 1
+    update_state \
+        "pending=json($(sql_text "$candidate")), deadline=strftime('%s','now')+120, forwarding_before=$FORWARD_BEFORE" \
+        applied
+}

@@ -1,0 +1,142 @@
+#!/bin/bash
+# Apply only the files, services, and nftables table owned by JSBach.
+
+live_links() { ip -j -4 address show; }
+
+available_ports() {
+    json_query "$(live_links)" "group_concat(json_extract(value,'$.ifname'),' ')" ", json_each(j)"
+}
+
+write_runtime_files() {
+    local stage=$1 config=$2 reset=$3 file folder
+    if [[ $config != null ]]; then
+        validate_config "$config" "$(available_ports)" || return 1
+        netplan_config > "$stage/next.yaml" && dns_config > "$stage/dnsmasq.conf" || return 1
+        dnsmasq --test --conf-file="$stage/dnsmasq.conf" || return 1
+        for folder in /lib/netplan /etc/netplan /run/netplan; do
+            install -d -m 0700 "$stage/check$folder" || return 1
+            for file in "$folder"/*.yaml; do
+                [[ -f $file && $file != "$NETPLAN_FILE" ]] || continue
+                install -m 0600 "$file" "$stage/check$folder/" || return 1
+            done
+        done
+        install -m 0600 "$stage/next.yaml" "$stage/check/etc/netplan/$(basename "$NETPLAN_FILE")" || return 1
+        timeout 30 netplan generate --root-dir "$stage/check" || return 1
+    fi
+    {
+        if nft list table inet jsbach >/dev/null 2>&1; then printf 'delete table inet jsbach\n'; fi
+        if [[ $config != null ]]; then firewall_config || return 1; fi
+    } > "$stage/firewall.nft"
+    if [[ -s $stage/firewall.nft ]]; then nft -c -f "$stage/firewall.nft" || return 1; fi
+    if [[ $reset == yes && -f $NETPLAN_FILE ]]; then
+        mkdir -p "$stage/previous/etc/netplan" &&
+            cp -- "$NETPLAN_FILE" "$stage/previous/etc/netplan/" || return 1
+    fi
+}
+
+apply_runtime_files() {
+    local stage=$1 config=$2 forward_before=$3 mode=$4
+    if [[ $config == null ]]; then
+        systemctl stop jsbach-dnsmasq.service || return 1
+        restore_original_netplan || return 1
+        if [[ -s $stage/firewall.nft ]]; then nft -f "$stage/firewall.nft" || return 1; fi
+        rm -f -- "$DNS_FILE" || return 1
+        sysctl -q -w "net.ipv4.ip_forward=$forward_before"
+        return
+    fi
+    nft -f "$stage/firewall.nft" || return 1
+    if [[ $mode != boot ]] || ! cmp -s "$stage/next.yaml" "$NETPLAN_FILE"; then
+        install -m 0600 "$stage/next.yaml" "$NETPLAN_FILE.new" &&
+            mv -f -- "$NETPLAN_FILE.new" "$NETPLAN_FILE" || return 1
+        if [[ -d $stage/previous ]]; then
+            apply_netplan "$stage/previous" || return 1
+        else
+            apply_netplan || return 1
+        fi
+    fi
+    refresh_wan_addresses "$config" &&
+        install -m 0600 "$stage/dnsmasq.conf" "$DNS_FILE" &&
+        systemctl restart jsbach-dnsmasq.service &&
+        sysctl -q -w net.ipv4.ip_forward=1
+}
+
+load_boot_firewall() {
+    local config=$1 ports
+    ports=$(json_query "$config" "json_extract(j,'$.wan.port') || ' ' || (
+        SELECT group_concat(p.value,' ') FROM json_each(j,'$.lan') AS l, json_each(l.value,'$.ports') AS p)") || return 1
+    validate_config "$config" "$ports" || return 1
+    (
+        if nft list table inet jsbach >/dev/null 2>&1; then printf 'delete table inet jsbach\n'; fi
+        firewall_config
+    ) | nft -f -
+}
+
+refresh_wan_addresses() {
+    local config=$1 mode port links addresses address elements=
+    mode=$(json_query "$config" "json_extract(j,'$.wan.mode')") || return 1
+    [[ $mode == dhcp ]] || return 0
+    port=$(json_query "$config" "json_extract(j,'$.wan.port')") || return 1
+    links=$(ip -j -4 address show dev "$port" 2>/dev/null) || links='[]'
+    addresses=$(json_query "$links" "json_extract(a.value,'$.local')" \
+        ", json_each(j) AS link, json_each(link.value,'$.addr_info') AS a WHERE json_extract(a.value,'$.scope') = 'global'") || return 1
+    while IFS= read -r address; do
+        if valid_ip "$address"; then elements+="${elements:+, }$address"; fi
+    done <<< "$addresses"
+    {
+        printf 'flush set inet jsbach wan_ipv4\n'
+        if [[ -n $elements ]]; then printf 'add element inet jsbach wan_ipv4 { %s }\n' "$elements"; fi
+    } | nft -f -
+}
+
+restore_original_netplan() {
+    local previous=$STATE_DIR/reset-netplan
+    local path=$STATE_DIR/reset-netplan/etc/netplan/$(basename "$NETPLAN_FILE")
+    if [[ -f $NETPLAN_FILE ]]; then
+        install -D -m 0600 "$NETPLAN_FILE" "$path" || return 1
+        rm -f -- "$NETPLAN_FILE" || return 1
+    fi
+    if [[ -f $path ]]; then
+        apply_netplan "$previous" || return 1
+        rm -f -- "$path" || return 1
+        rmdir "$previous/etc/netplan" "$previous/etc" "$previous"
+    fi
+}
+
+apply_netplan() {
+    local capabilities
+    capabilities=$(netplan apply --help) || return 1
+    if [[ -n ${1:-} && $capabilities == *--state* ]]; then
+        timeout --kill-after=5s 45 netplan apply --state "$1"
+    else
+        timeout --kill-after=5s 45 netplan apply
+    fi
+}
+
+configure_runtime() (
+    local config=$1 forward_before=$2 mode=$3 stage
+    stage=$(mktemp -d "$STATE_DIR/stage.XXXXXXXX") || exit 1
+    trap 'rm -rf -- "$stage"' EXIT
+    write_runtime_files "$stage" "$config" yes &&
+        apply_runtime_files "$stage" "$config" "$forward_before" "$mode"
+)
+
+check_runtime() (
+    local config=$1 stage
+    stage=$(mktemp -d "$STATE_DIR/check.XXXXXXXX") || exit 1
+    trap 'rm -rf -- "$stage"' EXIT
+    write_runtime_files "$stage" "$config" no
+)
+
+leases_json() {
+    local expiry mac addr hostname client items= item
+    if [[ -r $LEASE_DIR/dnsmasq.leases ]]; then
+        while read -r expiry mac addr hostname client; do
+            [[ $expiry =~ ^[0-9]{1,12}$ ]] || continue
+            item="json_object('until',$expiry,'mac',$(sql_text "$mac"),'address',$(sql_text "$addr"),'name',$(sql_text "$hostname"))"
+            items+="${items:+, }$item"
+            if (( ${#items} > 61000 )); then break; fi
+        done < "$LEASE_DIR/dnsmasq.leases"
+    fi
+    sqlite3 -batch -bail :memory: "SELECT json_array($items);" 2>/dev/null ||
+        printf '%s\n' '[]'
+}

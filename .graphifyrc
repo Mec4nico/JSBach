@@ -1,0 +1,2 @@
+# JSBach's Apache CGI entry points are Bash scripts.
+language.cgi=bash

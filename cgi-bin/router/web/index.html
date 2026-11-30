@@ -4,11 +4,20 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>JSBach · Panell del router</title>
+  <link rel="stylesheet" href="style.css">
   <script defer src="app.js"></script>
 </head>
-<body>
-  <aside>
-    <p><a href="#overview">JSBach</a></p>
+<body class="main-layout">
+  <header class="header">
+    <h2 id="breadcrumb">Administració del router JSBach</h2>
+    <div class="header-controls">
+      <span id="service-state">Connectant</span>
+      <button type="button" id="refresh">Actualitza</button>
+    </div>
+  </header>
+  <div class="main-content">
+  <aside class="sidebar">
+    <h2>JSBach</h2>
     <nav id="router-menu" aria-label="Seccions del router">
       <ul>
         <li><button class="nav-item" type="button" data-view="overview" aria-current="page">Visió general</button></li>
@@ -26,14 +35,7 @@
     <p id="side-mode">Connectant al router</p>
   </aside>
 
-  <main class="workspace">
-    <header class="topbar">
-      <span id="breadcrumb">Administració del router</span>
-      <div class="top-actions">
-        <span class="pill" id="service-state">Connectant</span>
-        <button type="button" class="button quiet" id="refresh">Actualitza</button>
-      </div>
-    </header>
+  <main class="body-content">
     <div class="notice" id="notice" role="status" hidden></div>
     <div class="notice pending" id="pending" hidden>
       <div><strong>Canvi pendent de confirmar</strong><p id="pending-time"></p></div>
@@ -191,6 +193,7 @@
       </article>
     </section>
   </main>
+  </div>
 
   <template id="lan-template">
     <section class="item lan-edit">

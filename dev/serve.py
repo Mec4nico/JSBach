@@ -20,6 +20,7 @@ PORT = 8080
 API = "/jsbach/api"
 ASSETS = {
     "/jsbach/": ("index.html", "text/html"),
+    "/jsbach/style.css": ("style.css", "text/css"),
     "/jsbach/app.js": ("app.js", "text/javascript"),
 }
 WAN_PAGE = "/jsbach/wan/wan.cgi"

@@ -1,0 +1,81 @@
+body { font-family: sans-serif; margin: 20px; background: #f6f6f6; }
+h2 { background: #d6d6d6ff; padding: 6px; }
+h3 { background: #ddd; padding: 4px; }
+table { border-collapse: collapse; margin-bottom: 20px; width: 100%; }
+td, th { border: 1px solid #999; padding: 6px 10px; text-align: left; }
+th { background: #f0f0f0; }
+button, input[type="submit"] { padding: 4px 10px; margin-left: 5px; background-color: #dbdee0ff; border: 1px solid #999; cursor: pointer; font-family: inherit; }
+a { color: #2c3e50; text-decoration: none; font-weight: bold; padding: 2px 6px; border-radius: 4px; transition: all 0.3s ease; }
+a:hover { color: #020202ff; background-color: #dbdee0ff; }
+a:visited { color: #020202ff; }
+a:visited:hover { color: #020202ff; }
+
+/* Manté la capçalera i el menú lateral del panell original al document actual. */
+[hidden] { display: none !important; }
+.main-layout { margin: 0; height: 100vh; display: flex; flex-direction: column; }
+.main-layout .header {
+    flex: 0 0 20vh;
+    box-sizing: border-box;
+    padding: 12px 20px;
+    overflow: auto;
+    border-bottom: 1px solid #ddd;
+}
+.main-layout .header h2 { margin: 0 0 8px; text-align: center; }
+.header-controls, .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.main-layout .main-content { display: flex; flex: 1; min-height: 0; }
+.main-layout .sidebar {
+    flex: 0 0 250px;
+    box-sizing: border-box;
+    padding: 20px;
+    overflow: auto;
+    border-right: 1px solid #ddd;
+    background: #f8f9fa;
+}
+.sidebar h2, .body-content h1 { margin-top: 0; }
+.sidebar ul { list-style: none; margin: 0; padding: 0; }
+.sidebar li { margin-bottom: 6px; }
+.sidebar .nav-item {
+    width: 100%;
+    margin-left: 0;
+    padding: 4px 6px;
+    text-align: left;
+    color: #2c3e50;
+    font-weight: bold;
+    border: 0;
+    border-radius: 4px;
+    background: transparent;
+}
+.sidebar .nav-item:hover, .sidebar .nav-item[aria-current="page"] { background: #dbdee0; color: #020202; }
+.main-layout .body-content { flex: 1; min-width: 0; padding: 20px; overflow: auto; }
+
+.body-content h1 { font-size: 1.5em; background: #d6d6d6; padding: 6px; }
+.page-heading, .section-head, .card-head, .item-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+.card-head h2 { flex: 1; }
+.card, .item, .notice { margin-block: 12px; }
+.item { border: 1px solid #999; padding: 10px; }
+.notice { padding: 8px 10px; border: 1px solid #999; background: #f0f0f0; }
+.metrics, .fields { display: flex; flex-wrap: wrap; gap: 8px 16px; margin-block: 12px; }
+.metrics strong { margin-left: 4px; }
+.fields label { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.item label textarea { display: block; }
+input:not([type="checkbox"]), select, textarea { max-width: 100%; font-family: inherit; }
+button:disabled { cursor: default; }
+.table-wrap { max-width: 100%; overflow-x: auto; }
+.vlan-matrix th, .vlan-matrix td { white-space: nowrap; }
+.vlan-matrix .vlan-port { min-width: 3em; }
+dialog { max-width: min(28rem, 85vw); border: 1px solid #999; background: #f6f6f6; }
+
+@media (max-width: 700px) {
+    .main-layout { height: auto; min-height: 100vh; }
+    .main-layout .header { flex-basis: auto; }
+    .main-layout .main-content { display: block; }
+    .main-layout .sidebar { border-right: 0; border-bottom: 1px solid #ddd; padding: 12px; }
+    .sidebar ul { display: flex; flex-wrap: wrap; gap: 2px 8px; }
+    .main-layout .body-content { padding: 12px; }
+}

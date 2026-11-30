@@ -1,6 +1,6 @@
 # JSBach
 
-JSBach convierte un equipo Ubuntu con interfaces Ethernet en un router IPv4. El panel administra WAN, LAN, VLAN, DHCP, DNS, cortafuegos y rutas. La interfaz está en catalán y usa HTML y JavaScript nativo. Bash ejecuta el backend y SQLite guarda la configuración y el historial.
+JSBach convierte un equipo Ubuntu con interfaces Ethernet en un router IPv4. El panel administra WAN, LAN, VLAN, DHCP, DNS, cortafuegos y rutas. La interfaz está en catalán y usa HTML, la hoja de estilos clásica de JSBach y JavaScript nativo. Bash ejecuta el backend y SQLite guarda la configuración y el historial.
 
 ## Instalación en Ubuntu
 

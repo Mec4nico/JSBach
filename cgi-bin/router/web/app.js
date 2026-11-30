@@ -38,6 +38,7 @@ function setView(view, updateHash = true) {
   if (updateHash && location.hash !== "#" + view) history.pushState({}, "", "#" + view);
   if (view === "firewall" || view === "routing") updateZoneOptions();
   if (view === "vlan") renderVlanGrid();
+  document.querySelector(".body-content").scrollTop = 0;
   window.scrollTo(0, 0);
 }
 

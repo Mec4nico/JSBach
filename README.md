@@ -13,7 +13,7 @@ bash install/install_jsb --check
 sudo bash install/install_jsb --admin admin --port 8080
 ```
 
-En la primera instalación se pide la contraseña del panel. Abre [127.0.0.1:8080/jsbach/](http://127.0.0.1:8080/jsbach/) en el equipo Ubuntu. La instalación deja las interfaces disponibles para que les asignes su función desde **Xarxa**. Si repites la instalación, se conserva la base de datos y el fichero de contraseñas.
+En la primera instalación se pide la contraseña del panel. Abre [127.0.0.1:8080/jsbach/](http://127.0.0.1:8080/jsbach/) en el equipo Ubuntu. El menú izquierdo abre cada apartado por separado. La instalación deja las interfaces disponibles para que les asignes su función desde **WAN**, **LAN** y **VLAN**. Si repites la instalación, se conserva la base de datos y el fichero de contraseñas.
 
 Apache escucha en la interfaz de bucle local. Para administrar desde otro equipo, puedes usar un túnel si Ubuntu ya tiene SSH habilitado y el equipo de administración está en la LAN.
 
@@ -25,11 +25,11 @@ En el cliente, abre [localhost:8080/jsbach/](http://localhost:8080/jsbach/). Si 
 
 ### Primera configuración
 
-1. En **Xarxa**, asigna a WAN el puerto conectado al equipo aguas arriba. Selecciona DHCP o introduce IPv4, prefijo y puerta de enlace.
-2. Añade una LAN con el puerto conectado al switch y una subred distinta de la WAN, por ejemplo `192.168.10.1/24`. Varios puertos sin etiqueta forman un bridge. Para una VLAN etiquetada, selecciona un único puerto y asigna un VID entre 1 y 4094. Un puerto puede llevar varias redes etiquetadas y una red directa. Los puertos de un bridge se asignan a ese bridge.
-3. Activa DHCP si JSBach asignará direcciones en esa LAN. Para el ejemplo anterior puedes usar `192.168.10.50` a `192.168.10.199`. Las reservas usan un par MAC e IPv4 de la misma subred y fuera de ese rango, con un nombre opcional.
-4. En **Tallafoc i rutes**, abre solo los flujos entre LAN que necesites. Puedes añadir redirecciones TCP/UDP de la WAN y rutas IPv4 a través de una puerta de enlace de la LAN.
-5. Pulsa **Revisa els canvis** y **Aplica el pla**. Comprueba que tu equipo LAN obtiene dirección, ve su puerta de enlace y tiene la conectividad esperada. Pulsa **Confirma el canvi** en 120 segundos para conservar el plan. El temporizador comprueba las expiraciones cada 15 segundos.
+1. En **WAN**, asigna el puerto conectado al equipo aguas arriba. Selecciona DHCP o introduce IPv4, prefijo y puerta de enlace.
+2. En **LAN**, añade el puerto conectado al switch y una subred distinta de la WAN, por ejemplo `192.168.10.1/24`. Varios puertos sin etiqueta forman un bridge. En **VLAN**, selecciona un puerto troncal y asigna un VID entre 1 y 4094. Un puerto puede llevar varias redes etiquetadas y una red directa. Los puertos de un bridge se asignan a ese bridge.
+3. En **DHCP**, activa la asignación de direcciones para cada red que la necesite. Para el ejemplo anterior puedes usar `192.168.10.50` a `192.168.10.199`. Las reservas usan un par MAC e IPv4 de la misma subred y fuera de ese rango, con un nombre opcional. En **DNS**, elige los servidores ascendentes.
+4. En **Enrutament**, configura NAT y las rutas IPv4 a través de una puerta de enlace de la LAN. En **Tallafoc**, abre los flujos entre redes que necesites y añade redirecciones TCP/UDP de la WAN.
+5. Pulsa **Revisa els canvis** y **Aplica el pla** para enviar los ajustes de todas las secciones juntos. Comprueba que tu equipo LAN obtiene dirección, ve su puerta de enlace y tiene la conectividad esperada. Pulsa **Confirma el canvi** en 120 segundos para conservar el plan. El temporizador comprueba las expiraciones cada 15 segundos.
 
 ### Dependencias
 
@@ -47,7 +47,7 @@ En el cliente, abre [localhost:8080/jsbach/](http://localhost:8080/jsbach/). Si 
 - `cgi-bin/router/router.cgi` autentica la entrada mediante Apache y comunica las solicitudes al ejecutable autorizado por sudo. Las escrituras usan POST JSON con una cabecera explícita del panel. [Autenticación en Apache](https://httpd.apache.org/docs/2.4/howto/auth.html)
 - `system/jsbach-router` arranca `scripts/router/router`. El backend delega en `config` para validar, `render` para generar programas de configuración, `runtime` para aplicar la red y `state` para las transacciones SQLite.
 - `dev/serve.py` sirve el panel local con datos de demostración y permite consultar los CGI originales en `/jsbach/main/main.cgi`. En Windows, esa ruta original utiliza Git Bash.
-- `scripts/wan`, `scripts/lan`, `scripts/enrutar` y los CGI anteriores conservan la primera versión. Para una actualización, guarda primero las interfaces y rangos configurados. El instalador desactiva el antiguo sitio CGI y el servicio `jsbach_srv` si están instalados con sus nombres originales. Recrea el plan en **Xarxa**. La base de datos antigua se conserva separada.
+- `scripts/wan`, `scripts/lan`, `scripts/enrutar` y los CGI anteriores conservan la primera versión. Para una actualización, guarda primero las interfaces y rangos configurados. El instalador desactiva el antiguo sitio CGI y el servicio `jsbach_srv` si están instalados con sus nombres originales. Recrea el plan desde el menú de configuración del nuevo panel. La base de datos antigua se conserva separada.
 
 ## Operación y recuperación
 

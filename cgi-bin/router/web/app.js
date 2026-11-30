@@ -10,6 +10,7 @@ const controls = {
   routes: [["network", "Xarxa de destinació", "text"], ["via", "Passarel·la", "text"], ["zone", "LAN de sortida", "zone"]],
 };
 const eventNames = { applied: "Aplicació provisional", confirmed: "Canvi confirmat", reverted: "Canvi revertit", expired: "Reversió automàtica", apply_failed: "Aplicació fallida", reset: "Configuració desactivada" };
+const networkEditors = new Map();
 let status;
 let planned;
 let busy = false;
@@ -22,7 +23,14 @@ function notice(message, error = false) {
   get("notice").hidden = !message;
 }
 
+function setMenu(open) {
+  get("menu-toggle").setAttribute("aria-expanded", String(open));
+  get("router-menu").toggleAttribute("data-open", open);
+}
+
 function setView(view, updateHash = true) {
+  if (view === "network") view = "wan";
+  if (view === "policy") view = "firewall";
   if (!selectAll("[data-page]").some((page) => page.dataset.page === view)) view = "overview";
   selectAll("[data-page]").forEach((page) => { page.hidden = page.dataset.page !== view; });
   selectAll(".nav-item").forEach((item) => {
@@ -30,7 +38,8 @@ function setView(view, updateHash = true) {
     else item.removeAttribute("aria-current");
   });
   if (updateHash && location.hash !== "#" + view) history.pushState({}, "", "#" + view);
-  if (view === "policy") updateZoneOptions();
+  if (view === "firewall" || view === "routing") updateZoneOptions();
+  setMenu(false);
   window.scrollTo(0, 0);
 }
 
@@ -112,28 +121,56 @@ function renderStatus() {
   updateDeadline();
 }
 
-function syncLanFields(row) {
-  const enabled = row.querySelector('[data-field="dhcp"]').checked;
-  row.querySelector('[data-field="start"]').disabled = !enabled;
-  row.querySelector('[data-field="end"]').disabled = !enabled;
-  row.querySelector('[data-field="reservations"]').disabled = !enabled;
+function updateEmptyNetworks() {
+  for (const kind of ["lan", "vlan", "dhcp"]) {
+    get(kind + "-empty").hidden = Boolean(get(kind + "-list").childElementCount);
+  }
 }
 
-function addLan(values = {}) {
+function addNetwork(values, kind) {
   const row = get("lan-template").content.firstElementChild.cloneNode(true);
+  const dhcp = get("dhcp-template").content.firstElementChild.cloneNode(true);
   const fields = {
     ...values, ports: (values.ports ?? []).join(", "), start: values.dhcp?.start, end: values.dhcp?.end,
     reservations: (values.reservations ?? []).map(({ mac, address, name }) => [mac, address, name].filter(Boolean).join(", ")).join("\n"),
   };
-  selectAll("[data-field]", row).forEach((input) => {
+  [...selectAll("[data-field]", row), ...selectAll("[data-field]", dhcp)].forEach((input) => {
     if (input.type === "checkbox") input.checked = Boolean(values.dhcp);
     else input.value = fields[input.dataset.field] ?? "";
   });
-  row.querySelector(".remove").addEventListener("click", () => { row.remove(); dirty = true; });
-  row.querySelector('[data-field="dhcp"]').addEventListener("change", () => syncLanFields(row));
-  row.querySelector(".dhcp").open = Boolean(values.dhcp);
-  syncLanFields(row);
-  get("lan-list").append(row);
+  row.dataset.kind = kind;
+  const vid = row.querySelector('[data-field="vlan"]');
+  vid.closest("label").hidden = kind !== "vlan";
+  if (kind === "vlan") {
+    row.querySelector(".port-label").textContent = "Port troncal";
+    row.querySelector('[data-field="ports"]').placeholder = "eno3";
+  }
+
+  const enabled = dhcp.querySelector('[data-field="dhcp"]');
+  const details = dhcp.querySelector(".dhcp-fields");
+  const syncDhcp = () => { details.hidden = !enabled.checked; };
+  enabled.addEventListener("change", syncDhcp);
+  syncDhcp();
+
+  const syncName = () => {
+    const name = fieldValue(row, "name") || (kind === "vlan" ? "Nova VLAN" : "Nova LAN");
+    row.querySelector(".network-name").textContent = name;
+    dhcp.querySelector(".network-name").textContent = name;
+    dhcp.querySelector(".network-address").textContent = fieldValue(row, "address");
+  };
+  row.addEventListener("input", syncName);
+  syncName();
+  row.querySelector(".remove").addEventListener("click", () => {
+    networkEditors.delete(row);
+    row.remove();
+    dhcp.remove();
+    updateEmptyNetworks();
+    dirty = true;
+  });
+  networkEditors.set(row, dhcp);
+  get(kind + "-list").append(row);
+  get("dhcp-list").append(dhcp);
+  updateEmptyNetworks();
 }
 
 function addPolicy(group, values = {}) {
@@ -179,10 +216,10 @@ function addPolicy(group, values = {}) {
 }
 
 function updateZoneOptions() {
-  const zones = selectAll(".lan-edit").map((row) => [fieldValue(row, "id"), fieldValue(row, "name")]);
+  const zones = [...networkEditors.keys()].map((row) => [fieldValue(row, "id"), fieldValue(row, "name")]);
   for (const select of selectAll("[data-zone]")) {
     const selected = select.value;
-    select.replaceChildren(option("", "Tria una LAN"), ...zones.filter(([id]) => id).map(([id, name]) => option(id, name || id)));
+    select.replaceChildren(option("", "Tria una xarxa"), ...zones.filter(([id]) => id).map(([id, name]) => option(id, name || id)));
     setSelected(select, selected);
   }
 }
@@ -196,8 +233,11 @@ function populate(config) {
   get("wan-nat").checked = wan.nat !== false;
   get("wan-static").hidden = get("wan-mode").value !== "static";
   get("dns").value = (config?.dns ?? []).join(", ");
-  get("lan-list").replaceChildren();
-  (config?.lan ?? [{ id: "local", name: "Local", address: "192.168.10.1/24" }]).forEach(addLan);
+  networkEditors.clear();
+  for (const kind of ["lan", "vlan", "dhcp"]) get(kind + "-list").replaceChildren();
+  const networks = config?.lan ?? [{ id: "local", name: "Local", address: "192.168.10.1/24" }];
+  for (const network of networks) addNetwork(network, Number(network.vlan) > 0 ? "vlan" : "lan");
+  updateEmptyNetworks();
   for (const group of Object.keys(controls)) {
     get(group).replaceChildren();
     (config?.[group] ?? []).forEach((values) => addPolicy(group, values));
@@ -211,14 +251,14 @@ function collect() {
     wan.address = get("wan-address").value.trim();
     wan.gateway = get("wan-gateway").value.trim();
   }
-  const lan = selectAll(".lan-edit").map((row) => {
+  const lan = [...networkEditors].map(([row, dhcp]) => {
     const result = {};
     for (const field of ["id", "name", "address"]) result[field] = fieldValue(row, field);
     result.ports = split(fieldValue(row, "ports"));
-    result.vlan = Number(fieldValue(row, "vlan"));
-    if (row.querySelector('[data-field="dhcp"]').checked) {
-      result.dhcp = { start: fieldValue(row, "start"), end: fieldValue(row, "end") };
-      result.reservations = fieldValue(row, "reservations").split("\n").filter((line) => line.trim()).map((line) => {
+    result.vlan = row.dataset.kind === "vlan" ? Number(fieldValue(row, "vlan")) : 0;
+    if (dhcp.querySelector('[data-field="dhcp"]').checked) {
+      result.dhcp = { start: fieldValue(dhcp, "start"), end: fieldValue(dhcp, "end") };
+      result.reservations = fieldValue(dhcp, "reservations").split("\n").filter((line) => line.trim()).map((line) => {
         const [mac, address, name] = line.split(",").map((part) => part.trim());
         return { mac, address, name };
       });
@@ -237,6 +277,19 @@ function collect() {
     });
   }
   return result;
+}
+
+function reviewDraft() {
+  for (const row of networkEditors.keys()) {
+    if (row.dataset.kind !== "vlan") continue;
+    const vid = row.querySelector('[data-field="vlan"]');
+    if (vid.valueAsNumber >= 1 && vid.checkValidity()) continue;
+    setView("vlan");
+    notice("Cada VLAN necessita un VID entre 1 i 4094.", true);
+    vid.focus();
+    return;
+  }
+  action("review", collect());
 }
 
 function updateDeadline() {
@@ -297,18 +350,37 @@ async function action(name, config) {
   } finally { setBusy(false); }
 }
 
-selectAll("[data-view]").forEach((button) => button.addEventListener("click", () => setView(button.dataset.view)));
+selectAll("[data-view]").forEach((button) => button.addEventListener("click", () => {
+  const wasOpen = get("router-menu").hasAttribute("data-open");
+  setView(button.dataset.view);
+  if (wasOpen) {
+    const heading = document.querySelector(".view:not([hidden]) h1");
+    heading.tabIndex = -1;
+    heading.focus();
+  }
+}));
+get("menu-toggle").addEventListener("click", () => {
+  setMenu(get("menu-toggle").getAttribute("aria-expanded") !== "true");
+});
+get("router-menu").addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && get("router-menu").hasAttribute("data-open")) {
+    setMenu(false);
+    get("menu-toggle").focus();
+  }
+});
 window.addEventListener("hashchange", () => setView(location.hash.slice(1), false));
 get("refresh").addEventListener("click", () => refresh());
-selectAll("[data-page=network], [data-page=policy]").forEach((page) => page.addEventListener("input", () => { dirty = true; }));
+selectAll("[data-editable]").forEach((page) => page.addEventListener("input", () => { dirty = true; }));
 get("wan-mode").addEventListener("change", () => { get("wan-static").hidden = get("wan-mode").value !== "static"; });
-get("add-lan").addEventListener("click", () => { addLan(); dirty = true; });
+for (const kind of ["lan", "vlan"]) {
+  get("add-" + kind).addEventListener("click", () => { addNetwork({}, kind); dirty = true; });
+}
 selectAll("[data-add]").forEach((button) => button.addEventListener("click", () => {
   addPolicy(button.dataset.add);
   updateZoneOptions();
   dirty = true;
 }));
-selectAll(".review").forEach((button) => button.addEventListener("click", () => action("review", collect())));
+selectAll(".review").forEach((button) => button.addEventListener("click", reviewDraft));
 get("apply").addEventListener("click", () => { get("review-dialog").close(); action("apply", planned); });
 get("cancel").addEventListener("click", () => get("review-dialog").close());
 get("confirm").addEventListener("click", () => action("confirm"));

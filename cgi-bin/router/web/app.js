@@ -20,14 +20,10 @@ let dirty = false;
 let lanEnabled = true;
 
 function notice(message, error = false) {
-  get("notice").textContent = message;
-  get("notice").toggleAttribute("data-error", error);
-  get("notice").hidden = !message;
-}
-
-function setMenu(open) {
-  get("menu-toggle").setAttribute("aria-expanded", String(open));
-  get("router-menu").toggleAttribute("data-open", open);
+  const box = get("notice");
+  box.setAttribute("role", error ? "alert" : "status");
+  box.textContent = message;
+  box.hidden = !message;
 }
 
 function setView(view, updateHash = true) {
@@ -42,7 +38,6 @@ function setView(view, updateHash = true) {
   if (updateHash && location.hash !== "#" + view) history.pushState({}, "", "#" + view);
   if (view === "firewall" || view === "routing") updateZoneOptions();
   if (view === "vlan") renderVlanGrid();
-  setMenu(false);
   window.scrollTo(0, 0);
 }
 
@@ -94,7 +89,6 @@ function renderStatus() {
   const current = status.pending ?? status.active;
   const ports = portChoices();
   get("service-state").textContent = status.demo ? "Simulació" : "Connectat";
-  delete get("service-state").dataset.state;
   get("side-mode").textContent = status.demo ? "Vista prèvia local" : "Servei del router connectat";
   get("hero-summary").textContent = current
     ? "WAN " + current.wan.port + " · " + current.lan.length + " xarxes locals"
@@ -199,12 +193,10 @@ function renderVlanGrid() {
       select.setAttribute("aria-label", name + " · " + port);
       select.append(option("", "—"), option("tagged", "T"), option("untagged", "U"));
       select.value = members.get(port) || "";
-      select.dataset.mode = select.value;
       select.disabled = port === get("wan-port").value && !select.value;
       select.addEventListener("change", () => {
         if (select.value) members.set(port, select.value);
         else members.delete(port);
-        select.dataset.mode = select.value;
         if (port === get("wan-port").value) select.disabled = true;
         networkEditors.get(editor).syncName();
         dirty = true;
@@ -468,7 +460,6 @@ async function refresh(quiet = false) {
     if (!quiet) notice("");
   } catch (error) {
     get("service-state").textContent = "Sense connexió";
-    get("service-state").dataset.state = "error";
     if (!quiet) notice(error.message, true);
   } finally { setBusy(false); }
 }
@@ -493,23 +484,11 @@ async function action(name, config, reviewedRevision) {
 }
 
 selectAll("[data-view]").forEach((button) => button.addEventListener("click", () => {
-  const wasOpen = get("router-menu").hasAttribute("data-open");
   setView(button.dataset.view);
-  if (wasOpen) {
-    const heading = document.querySelector(".view:not([hidden]) h1");
-    heading.tabIndex = -1;
-    heading.focus();
-  }
+  const heading = document.querySelector(".view:not([hidden]) h1");
+  heading.tabIndex = -1;
+  heading.focus();
 }));
-get("menu-toggle").addEventListener("click", () => {
-  setMenu(get("menu-toggle").getAttribute("aria-expanded") !== "true");
-});
-get("router-menu").addEventListener("keydown", (event) => {
-  if (event.key === "Escape" && get("router-menu").hasAttribute("data-open")) {
-    setMenu(false);
-    get("menu-toggle").focus();
-  }
-});
 window.addEventListener("hashchange", () => setView(location.hash.slice(1), false));
 get("refresh").addEventListener("click", () => refresh());
 selectAll("[data-editable]").forEach((page) => page.addEventListener("input", () => { dirty = true; }));

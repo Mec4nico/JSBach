@@ -4,31 +4,26 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>JSBach · Panell del router</title>
-  <link rel="stylesheet" href="style.css">
   <script defer src="app.js"></script>
 </head>
 <body>
-  <aside class="sidebar">
-    <div class="sidebar-header">
-      <a class="brand" href="#overview">
-        <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
-        <span><strong>JSBach</strong><small>Panell del router</small></span>
-      </a>
-      <button class="button quiet" type="button" id="menu-toggle" aria-expanded="false" aria-controls="router-menu">Menú</button>
-    </div>
+  <aside>
+    <p><a href="#overview">JSBach</a></p>
     <nav id="router-menu" aria-label="Seccions del router">
-      <button class="nav-item" type="button" data-view="overview" aria-current="page"><span aria-hidden="true">▦</span> Visió general</button>
-      <button class="nav-item" type="button" data-view="wan"><span aria-hidden="true">↗</span> WAN</button>
-      <button class="nav-item" type="button" data-view="lan"><span aria-hidden="true">◇</span> LAN</button>
-      <button class="nav-item" type="button" data-view="vlan"><span aria-hidden="true">◈</span> VLAN</button>
-      <button class="nav-item" type="button" data-view="routing"><span aria-hidden="true">⇄</span> Enrutament</button>
-      <button class="nav-item" type="button" data-view="dns"><span aria-hidden="true">◎</span> DNS</button>
-      <button class="nav-item" type="button" data-view="dhcp"><span aria-hidden="true">≡</span> DHCP</button>
-      <button class="nav-item" type="button" data-view="firewall"><span aria-hidden="true">⬡</span> Tallafoc</button>
-      <button class="nav-item" type="button" data-view="backups"><span aria-hidden="true">▤</span> Còpies</button>
-      <button class="nav-item" type="button" data-view="activity"><span aria-hidden="true">◷</span> Activitat</button>
+      <ul>
+        <li><button class="nav-item" type="button" data-view="overview" aria-current="page">Visió general</button></li>
+        <li><button class="nav-item" type="button" data-view="wan">WAN</button></li>
+        <li><button class="nav-item" type="button" data-view="lan">LAN</button></li>
+        <li><button class="nav-item" type="button" data-view="vlan">VLAN</button></li>
+        <li><button class="nav-item" type="button" data-view="routing">Enrutament</button></li>
+        <li><button class="nav-item" type="button" data-view="dns">DNS</button></li>
+        <li><button class="nav-item" type="button" data-view="dhcp">DHCP</button></li>
+        <li><button class="nav-item" type="button" data-view="firewall">Tallafoc</button></li>
+        <li><button class="nav-item" type="button" data-view="backups">Còpies</button></li>
+        <li><button class="nav-item" type="button" data-view="activity">Activitat</button></li>
+      </ul>
     </nav>
-    <div class="side-status"><span class="status-dot" aria-hidden="true"></span><span id="side-mode">Connectant al router</span></div>
+    <p id="side-mode">Connectant al router</p>
   </aside>
 
   <main class="workspace">
@@ -49,18 +44,9 @@
     </div>
 
     <section class="view" data-page="overview">
-      <div class="hero">
-        <div>
-          <h1>Visió general</h1>
-          <p id="hero-summary">Connecta les interfícies WAN i LAN per començar.</p>
-          <button type="button" class="button primary" data-view="wan">Configura la WAN <span aria-hidden="true">→</span></button>
-        </div>
-        <div class="topology" aria-label="Esquema de connexió WAN, router i LAN">
-          <span class="node"><b aria-hidden="true">↗</b><small>WAN</small></span>
-          <span class="node core"><b aria-hidden="true">◇</b><small>JSBach</small></span>
-          <span class="node"><b aria-hidden="true">▦</b><small>LAN</small></span>
-        </div>
-      </div>
+      <h1>Visió general</h1>
+      <p id="hero-summary">Connecta les interfícies WAN i LAN per començar.</p>
+      <button type="button" data-view="wan">Configura la WAN</button>
       <div class="metrics">
         <article class="card metric"><span>Interfícies detectades</span><strong id="count-interfaces">—</strong></article>
         <article class="card metric"><span>Xarxes LAN</span><strong id="count-networks">—</strong></article>
@@ -122,9 +108,9 @@
       <article class="card">
         <header class="card-head"><h2>Quadrícula de ports</h2><button type="button" class="button secondary" id="add-vlan">Afegeix VLAN</button></header>
         <div class="vlan-legend">
-          <span><b data-mode="tagged">T</b> Etiquetat</span>
-          <span><b data-mode="untagged">U</b> Sense etiqueta</span>
-          <span><b data-mode="">—</b> Exclòs</span>
+          <span><b>T</b> Etiquetat · </span>
+          <span><b>U</b> Sense etiqueta · </span>
+          <span><b>—</b> Exclòs</span>
         </div>
         <p class="section-empty matrix-empty" id="vlan-empty">Afegeix una VLAN per assignar-hi els ports.</p>
         <div class="table-wrap">

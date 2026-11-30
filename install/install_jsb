@@ -21,7 +21,7 @@ check_sources() {
     for path in install/install_jsb system/jsbach-router cgi-bin/router/router.cgi scripts/router/{config,render,runtime,state,router}; do
         bash -n "$SOURCE/$path"
     done
-    for path in cgi-bin/router/web/{index.html,style.css,app.js} install/router-jsbach.conf \
+    for path in cgi-bin/router/web/{index.html,app.js} install/router-jsbach.conf \
         install/jsbach-{boot,firewall,rollback,dnsmasq}.service install/jsbach-rollback.timer; do
         [[ -s $SOURCE/$path ]] || fail "Falta $path."
     done
@@ -43,7 +43,8 @@ install_files() {
     install -m 0644 "$SOURCE"/scripts/router/{config,render,runtime,state} "$TARGET/scripts/router/"
     install -m 0755 "$SOURCE/scripts/router/router" "$TARGET/scripts/router/router"
     install -m 0755 "$SOURCE/cgi-bin/router/router.cgi" "$TARGET/cgi-bin/router/router.cgi"
-    install -m 0644 "$SOURCE"/cgi-bin/router/web/{index.html,style.css,app.js} "$TARGET/cgi-bin/router/web/"
+    install -m 0644 "$SOURCE"/cgi-bin/router/web/{index.html,app.js} "$TARGET/cgi-bin/router/web/"
+    rm -f -- "$TARGET/cgi-bin/router/web/style.css"
     install -m 0755 "$SOURCE/system/jsbach-router" /usr/local/sbin/jsbach-router
     local sudoers
     sudoers=$(mktemp)

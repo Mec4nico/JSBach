@@ -1,6 +1,6 @@
 # JSBach
 
-JSBach convierte un equipo Ubuntu con interfaces Ethernet en un router IPv4. El panel administra WAN, LAN, VLAN, DHCP, DNS, cortafuegos y rutas. La interfaz está en catalán y usa HTML, CSS y JavaScript nativo. Bash ejecuta el backend y SQLite guarda la configuración y el historial.
+JSBach convierte un equipo Ubuntu con interfaces Ethernet en un router IPv4. El panel administra WAN, LAN, VLAN, DHCP, DNS, cortafuegos y rutas. La interfaz está en catalán y usa HTML y JavaScript nativo. Bash ejecuta el backend y SQLite guarda la configuración y el historial.
 
 ## Instalación en Ubuntu
 
@@ -13,7 +13,7 @@ bash install/install_jsb --check
 sudo bash install/install_jsb --admin admin --port 8080
 ```
 
-En la primera instalación se pide la contraseña del panel. Abre [127.0.0.1:8080/jsbach/](http://127.0.0.1:8080/jsbach/) en el equipo Ubuntu. El menú izquierdo abre cada apartado por separado. La instalación deja las interfaces disponibles para que les asignes su función desde **WAN**, **LAN** y **VLAN**. Si repites la instalación, se conserva la base de datos y el fichero de contraseñas.
+En la primera instalación se pide la contraseña del panel. Abre [127.0.0.1:8080/jsbach/](http://127.0.0.1:8080/jsbach/) en el equipo Ubuntu. El menú principal abre cada apartado por separado. La instalación deja las interfaces disponibles para que les asignes su función desde **WAN**, **LAN** y **VLAN**. Si repites la instalación, se conserva la base de datos y el fichero de contraseñas.
 
 Apache escucha en la interfaz de bucle local. Para administrar desde otro equipo, puedes usar un túnel si Ubuntu ya tiene SSH habilitado y el equipo de administración está en la LAN.
 

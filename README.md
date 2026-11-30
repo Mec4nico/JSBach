@@ -1,24 +1,79 @@
 # JSBach
 
-Panell CGI i CLI Bash per gestionar la WAN, les VLAN i l'encaminament d'un router Linux.
+JSBach convierte un equipo Ubuntu con interfaces Ethernet en un router IPv4. El panel administra WAN, LAN, VLAN, DHCP, DNS, cortafuegos y rutas. La interfaz está en catalán y usa HTML, CSS y JavaScript nativo. Bash ejecuta el backend y SQLite guarda la configuración y el historial.
 
-## Vista prèvia local
+## Instalación en Ubuntu
 
-Cal Python 3 i Bash. A Windows, el servidor utilitza el Bash de Git for Windows.
+Necesitas Ubuntu con systemd, acceso de administrador y conexión para descargar los paquetes APT. Para conectar equipos físicos, conecta una interfaz al proveedor o a un router aguas arriba y otra al conmutador o equipo LAN. En un enlace troncal, configura los mismos VID en el switch y en JSBach. Empieza desde la consola local para conservar acceso durante la primera configuración.
 
-Des de l'arrel del repositori, executa:
-
-```powershell
-.\.venv\Scripts\python.exe dev/serve.py
+```bash
+git clone https://github.com/Mec4nico/JSBach.git
+cd JSBach
+bash install/install_jsb --check
+sudo bash install/install_jsb --admin admin --port 8080
 ```
 
-Amb Python instal·lat al sistema, també pots executar `python dev/serve.py` a Windows o
-`python3 dev/serve.py` a Linux. Obri [localhost:8080](http://localhost:8080/) i atura el
-servidor amb `Ctrl+C`.
+En la primera instalación se pide la contraseña del panel. Abre [127.0.0.1:8080/jsbach/](http://127.0.0.1:8080/jsbach/) en el equipo Ubuntu. La instalación deja las interfaces disponibles para que les asignes su función desde **Xarxa**. Si repites la instalación, se conserva la base de datos y el fichero de contraseñas.
 
-Si el port 8080 d'IPv4 està ocupat, afegeix `--ipv6` i obri
-[el port 8080 d'IPv6](http://[::1]:8080/).
+Apache escucha en la interfaz de bucle local. Para administrar desde otro equipo, puedes usar un túnel si Ubuntu ya tiene SSH habilitado y el equipo de administración está en la LAN.
 
-La vista prèvia executa els CGI originals amb un router simulat. El formulari mostra
-interfícies de prova i les accions WAN retornen una confirmació simulada. La configuració
-de la xarxa i la base de dades del router es mantenen intactes.
+```bash
+ssh -L 8080:127.0.0.1:8080 usuario@IP_LAN_DEL_ROUTER
+```
+
+En el cliente, abre [localhost:8080/jsbach/](http://localhost:8080/jsbach/). Si el puerto está ocupado en el router, elige otro con `--port`. Si está ocupado en el equipo cliente, cambia solo el primer puerto del túnel y usa ese nuevo puerto en el navegador.
+
+### Primera configuración
+
+1. En **Xarxa**, asigna a WAN el puerto conectado al equipo aguas arriba. Selecciona DHCP o introduce IPv4, prefijo y puerta de enlace.
+2. Añade una LAN con el puerto conectado al switch y una subred distinta de la WAN, por ejemplo `192.168.10.1/24`. Varios puertos sin etiqueta forman un bridge. Para una VLAN etiquetada, selecciona un único puerto y asigna un VID entre 1 y 4094. Un puerto puede llevar varias redes etiquetadas y una red directa. Los puertos de un bridge se asignan a ese bridge.
+3. Activa DHCP si JSBach asignará direcciones en esa LAN. Para el ejemplo anterior puedes usar `192.168.10.50` a `192.168.10.199`. Las reservas usan un par MAC e IPv4 de la misma subred y fuera de ese rango, con un nombre opcional.
+4. En **Tallafoc i rutes**, abre solo los flujos entre LAN que necesites. Puedes añadir redirecciones TCP/UDP de la WAN y rutas IPv4 a través de una puerta de enlace de la LAN.
+5. Pulsa **Revisa els canvis** y **Aplica el pla**. Comprueba que tu equipo LAN obtiene dirección, ve su puerta de enlace y tiene la conectividad esperada. Pulsa **Confirma el canvi** en 120 segundos para conservar el plan. El temporizador comprueba las expiraciones cada 15 segundos.
+
+### Dependencias
+
+- **Apache 2.4** y **apache2-utils** sirven el panel, ejecutan CGI y gestionan la contraseña con `htpasswd`.
+- **Bash**, **sudo**, **util-linux** y **coreutils** ejecutan el punto de entrada privilegiado, bloquean cambios concurrentes y preparan los archivos.
+- **SQLite 3 con funciones JSON** guarda la configuración confirmada, el plan temporal y los eventos. La base se crea en `/var/lib/jsbach/jsbach.db`.
+- **iproute2**, **Netplan**, **nftables** y **procps** consultan interfaces, generan la red persistente, aplican el cortafuegos y controlan el reenvío IPv4. [Formato de Netplan](https://netplan.readthedocs.io/en/stable/netplan-yaml/) · [NAT de nftables](https://wiki.nftables.org/wiki-nftables/index.php/Performing_Network_Address_Translation_%28NAT%29)
+- **dnsmasq-base** aporta DHCP y DNS en las LAN elegidas. La unidad de JSBach ejecuta una instancia dedicada. [Manual de dnsmasq](https://thekelleys.org.uk/dnsmasq/docs/dnsmasq-man.html)
+- El panel funciona con un navegador moderno. Python, Playwright y Node.js son opcionales para desarrollo y pruebas.
+
+## Estructura
+
+- `install/install_jsb` instala dependencias, copia los módulos, prepara Apache y las unidades de systemd. El modo `--check` valida los archivos fuente y muestra los paquetes.
+- `cgi-bin/router/web` contiene los archivos estáticos del panel. Incluye vistas de interfaces, clientes DHCP, rutas e historial, además de importación y exportación JSON.
+- `cgi-bin/router/router.cgi` autentica la entrada mediante Apache y comunica las solicitudes al ejecutable autorizado por sudo. Las escrituras usan POST JSON con una cabecera explícita del panel. [Autenticación en Apache](https://httpd.apache.org/docs/2.4/howto/auth.html)
+- `system/jsbach-router` arranca `scripts/router/router`. El backend delega en `config` para validar, `render` para generar programas de configuración, `runtime` para aplicar la red y `state` para las transacciones SQLite.
+- `dev/serve.py` sirve el panel local con datos de demostración y permite consultar los CGI originales en `/jsbach/main/main.cgi`. En Windows, esa ruta original utiliza Git Bash.
+- `scripts/wan`, `scripts/lan`, `scripts/enrutar` y los CGI anteriores conservan la primera versión. Para una actualización, guarda primero las interfaces y rangos configurados. El instalador desactiva el antiguo sitio CGI y el servicio `jsbach_srv` si están instalados con sus nombres originales. Recrea el plan en **Xarxa**. La base de datos antigua se conserva separada.
+
+## Operación y recuperación
+
+JSBach administra `/etc/netplan/99-jsbach-router.yaml`, la tabla `inet jsbach` de nftables y su propia instancia de dnsmasq. Comprueba si las interfaces ya tienen perfiles duplicados, direcciones o rutas por defecto en Netplan o NetworkManager antes de aplicarlas. Otros cortafuegos activos conservan su autoridad sobre el tráfico. Si hay conectividad inesperada con Docker o UFW, revisa sus cadenas de reenvío y la tabla de JSBach.
+
+Las redes LAN pueden salir por la WAN. El tráfico nuevo entre LAN requiere una regla explícita. En WAN se aceptan respuestas de conexiones existentes, DHCP de cliente cuando corresponde y las redirecciones que hayas definido. El temporizador actualiza las direcciones WAN elegibles para redirecciones si cambia la concesión DHCP. NAT IPv4 es opcional. El panel administra IPv4.
+
+Desde una consola local obtén el estado y los últimos eventos:
+
+```bash
+printf 'consola\n{"action":"status"}\n' | sudo /usr/local/sbin/jsbach-router
+sudo nft list table inet jsbach
+sudo journalctl -u jsbach-boot -u jsbach-rollback -u jsbach-dnsmasq
+sudo tail -n 50 /var/log/apache2/jsbach-error.log
+```
+
+Si caduca el plazo o Ubuntu reinicia con un cambio pendiente, se intenta recuperar la última configuración confirmada. En el panel puedes importar una copia JSON y revisarla como un nuevo plan. Para desactivar la configuración de JSBach desde consola, ejecuta `sudo /usr/local/sbin/jsbach-router --reset`. Esta acción elimina el plan activo del router y retira su Netplan, su tabla de nftables y su servicio DNS. Conserva una copia JSON antes de usarla si quieres volver a cargar el plan.
+
+## Desarrollo y pruebas
+
+```bash
+python3 dev/serve.py
+bash tests/router_test.sh
+bash tests/router_state_test.sh
+sudo unshare --net bash tests/router_test.sh --validate-tools
+sudo unshare --net bash tests/router_lab.sh
+```
+
+En Windows puedes ejecutar `.\.venv\Scripts\python.exe dev/serve.py --ipv6` y abrir [el puerto 8080 de IPv6](http://[::1]:8080/). La vista de demostración ejecuta los cambios de configuración en memoria. Las pruebas de Linux validan Netplan, nftables y dnsmasq cuando se usa `--validate-tools`. El laboratorio usa Python 3 y curl para probar tráfico entre redes virtuales aisladas. La prueba física necesita un equipo con enlaces WAN y LAN.

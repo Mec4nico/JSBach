@@ -1,6 +1,7 @@
 """Serve the project's Bash CGI pages on loopback with a simulated router."""
 
 import argparse
+import json
 import os
 import re
 import shutil
@@ -10,10 +11,18 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlencode
 
+from router_preview import RouterPreview
+
 
 ROOT = Path(__file__).resolve().parents[1] / "cgi-bin"
+PANEL = ROOT / "router/web"
 PORT = 8080
-HOME_PAGE = "/jsbach/main/main.cgi"
+API = "/jsbach/api"
+ASSETS = {
+    "/jsbach/": ("index.html", "text/html"),
+    "/jsbach/style.css": ("style.css", "text/css"),
+    "/jsbach/app.js": ("app.js", "text/javascript"),
+}
 WAN_PAGE = "/jsbach/wan/wan.cgi"
 PAGES = {
     "/jsbach/" + path.relative_to(ROOT).as_posix(): path
@@ -66,16 +75,60 @@ def wan_query(query):
 
 
 class PreviewHandler(BaseHTTPRequestHandler):
-    def do_GET(self):
+    def accepted_host(self):
         if self.headers.get("Host") not in {f"localhost:{PORT}", f"127.0.0.1:{PORT}", f"[::1]:{PORT}"}:
             self.send_error(400, "Use localhost")
+            return False
+        return True
+
+    def send_data(self, body, content_type):
+        self.send_response(200)
+        self.send_header("Content-Type", content_type + "; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def reply_api(self, request):
+        self.send_data(json.dumps(self.server.router.respond(request), ensure_ascii=False).encode("utf-8"), "application/json")
+
+    def do_POST(self):
+        if not self.accepted_host():
+            return
+        if self.path != API:
+            self.send_error(404)
+            return
+        if self.headers.get("Content-Type") != "application/json" or self.headers.get("X-JSBach-Request") != "1":
+            self.send_error(415)
+            return
+        try:
+            size = int(self.headers.get("Content-Length", "0"))
+            if not 0 < size <= 32768:
+                raise ValueError
+            request = json.loads(self.rfile.read(size))
+            if not isinstance(request, dict):
+                raise ValueError
+        except (ValueError, UnicodeError):
+            self.send_error(400)
+            return
+        self.reply_api(request)
+
+    def do_GET(self):
+        if not self.accepted_host():
             return
 
         path, _, query = self.path.partition("?")
-        if path in {"/", "/jsbach", "/jsbach/"}:
+        if path in {"/", "/jsbach"}:
             self.send_response(302)
-            self.send_header("Location", HOME_PAGE)
+            self.send_header("Location", "/jsbach/")
             self.end_headers()
+            return
+        if path == API:
+            self.reply_api({"action": "status"})
+            return
+        if path in ASSETS:
+            filename, content_type = ASSETS[path]
+            self.send_data((PANEL / filename).read_bytes(), content_type)
             return
 
         script = PAGES.get(path)
@@ -111,12 +164,7 @@ class PreviewHandler(BaseHTTPRequestHandler):
         if not separator or name != b"content-type" or value.strip().split(b";", 1)[0] != b"text/html":
             self.send_error(502, "Invalid CGI response")
             return
-        self.send_response(200)
-        self.send_header("Content-Type", "text/html; charset=utf-8")
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
-        self.end_headers()
-        self.wfile.write(body)
+        self.send_data(body, "text/html")
 
 
 class IPv6PreviewServer(ThreadingHTTPServer):
@@ -133,6 +181,7 @@ def main():
     server_type, address = (IPv6PreviewServer, "::1") if args.ipv6 else (ThreadingHTTPServer, "127.0.0.1")
     with server_type((address, PORT), PreviewHandler) as server:
         server.bash = bash
+        server.router = RouterPreview()
         print(f"JSBach, vista prèvia local: http://localhost:{PORT}/", flush=True)
         try:
             server.serve_forever()

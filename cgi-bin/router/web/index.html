@@ -91,21 +91,50 @@
     </section>
 
     <section class="view" data-page="lan" data-editable hidden>
-      <header class="page-heading"><div><h1>LAN</h1><p>Assigna un port per a una xarxa directa o diversos per a un bridge.</p></div><button type="button" class="button primary review">Revisa els canvis</button></header>
+      <header class="page-heading"><div><h1>LAN</h1><p>Gestiona les xarxes locals i els seus ports físics.</p></div><button type="button" class="button primary review">Revisa els canvis</button></header>
       <article class="card padded">
-        <header class="section-head"><h2>Xarxes locals</h2><button type="button" class="button secondary" id="add-lan">Afegeix LAN</button></header>
-        <p class="section-empty" id="lan-empty">Encara no hi ha xarxes LAN.</p>
+        <header class="section-head">
+          <div><h2>Estat de la LAN</h2><p id="lan-state">Connectant al router…</p></div>
+          <div class="actions">
+            <button type="button" class="button secondary" id="lan-start" disabled>Inicia</button>
+            <button type="button" class="button quiet" id="lan-stop" disabled>Atura</button>
+          </div>
+        </header>
+      </article>
+      <h2 class="group-heading">Configuració</h2>
+      <article class="card padded">
+        <header class="section-head"><div><h2>Connexions directes</h2><p>Una interfície per xarxa.</p></div><button type="button" class="button secondary" id="add-lan">Afegeix LAN</button></header>
+        <p class="section-empty" id="lan-empty">Encara no hi ha connexions directes.</p>
         <div id="lan-list"></div>
+      </article>
+      <article class="card padded">
+        <header class="section-head"><div><h2>Bridges</h2><p>Uneix diversos ports físics en una xarxa local.</p></div><button type="button" class="button secondary" id="add-bridge">Afegeix bridge</button></header>
+        <p class="section-empty" id="bridge-empty">Encara no hi ha bridges.</p>
+        <div id="bridge-list"></div>
+      </article>
+      <article class="card padded">
+        <header class="section-head"><div><h2>VLAN</h2><p>Gestiona els VID i la pertinença dels ports.</p></div><button type="button" class="button secondary" data-view="vlan">Obri la quadrícula VLAN</button></header>
       </article>
     </section>
 
     <section class="view" data-page="vlan" data-editable hidden>
-      <header class="page-heading"><div><h1>VLAN</h1><p>Assigna un VID i el port que transportarà el trànsit etiquetat.</p></div><button type="button" class="button primary review">Revisa els canvis</button></header>
-      <article class="card padded">
-        <header class="section-head"><h2>Xarxes etiquetades</h2><button type="button" class="button secondary" id="add-vlan">Afegeix VLAN</button></header>
-        <p class="section-empty" id="vlan-empty">Encara no hi ha VLAN.</p>
-        <div id="vlan-list"></div>
+      <header class="page-heading"><div><h1>VLAN</h1><p>Selecciona com participa cada port en les xarxes 802.1Q.</p></div><button type="button" class="button primary review">Revisa els canvis</button></header>
+      <article class="card">
+        <header class="card-head"><h2>Quadrícula de ports</h2><button type="button" class="button secondary" id="add-vlan">Afegeix VLAN</button></header>
+        <div class="vlan-legend">
+          <span><b data-mode="tagged">T</b> Etiquetat</span>
+          <span><b data-mode="untagged">U</b> Sense etiqueta</span>
+          <span><b data-mode="">—</b> Exclòs</span>
+        </div>
+        <p class="section-empty matrix-empty" id="vlan-empty">Afegeix una VLAN per assignar-hi els ports.</p>
+        <div class="table-wrap">
+          <table class="vlan-matrix">
+            <thead id="vlan-head"></thead>
+            <tbody id="vlan-rows"></tbody>
+          </table>
+        </div>
       </article>
+      <div id="vlan-list" class="vlan-editors"></div>
     </section>
 
     <section class="view" data-page="routing" data-editable hidden>
@@ -179,14 +208,23 @@
 
   <template id="lan-template">
     <section class="item lan-edit">
-      <div class="item-head"><strong class="network-name"></strong><button type="button" class="button quiet remove">Elimina</button></div>
-      <div class="fields">
+      <div class="item-head">
+        <strong class="network-name"></strong>
+        <div class="actions">
+          <button type="button" class="button quiet show">Mostra</button>
+          <button type="button" class="button quiet edit">Modifica</button>
+          <button type="button" class="button quiet remove">Esborra</button>
+        </div>
+      </div>
+      <p class="network-summary" hidden></p>
+      <div class="fields network-fields" hidden>
         <label>Nom <input data-field="name" placeholder="Convidats"></label>
         <label>Identificador <input data-field="id" placeholder="convidats" maxlength="10"></label>
-        <label><span class="port-label">Ports separats per comes</span><input data-field="ports" list="interface-names" placeholder="eno2, eno3"></label>
+        <label class="network-port-field"><span class="port-label">Ports separats per comes</span><input data-field="ports" list="interface-names" placeholder="eno2, eno3"></label>
         <label>IPv4 del router i prefix <input data-field="address" placeholder="192.168.10.1/24"></label>
         <label hidden>VID <input data-field="vlan" type="number" min="1" max="4094" placeholder="20"></label>
       </div>
+      <button type="button" class="button primary save" hidden>Guarda</button>
     </section>
   </template>
 

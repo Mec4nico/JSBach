@@ -11,8 +11,11 @@ write_runtime_files() {
     local stage=$1 config=$2 reset=$3 file folder
     if [[ $config != null ]]; then
         validate_config "$config" "$(available_ports)" || return 1
-        netplan_config > "$stage/next.yaml" && dns_config > "$stage/dnsmasq.conf" || return 1
-        dnsmasq --test --conf-file="$stage/dnsmasq.conf" || return 1
+        netplan_config > "$stage/next.yaml" || return 1
+        if [[ $LAN_ENABLED == 1 ]]; then
+            dns_config > "$stage/dnsmasq.conf" &&
+                dnsmasq --test --conf-file="$stage/dnsmasq.conf" || return 1
+        fi
         for folder in /lib/netplan /etc/netplan /run/netplan; do
             install -d -m 0700 "$stage/check$folder" || return 1
             for file in "$folder"/*.yaml; do
@@ -54,16 +57,23 @@ apply_runtime_files() {
             apply_netplan || return 1
         fi
     fi
-    refresh_wan_addresses "$config" &&
-        install -m 0600 "$stage/dnsmasq.conf" "$DNS_FILE" &&
+    refresh_wan_addresses "$config" || return 1
+    if [[ $LAN_ENABLED == 0 ]]; then
+        systemctl stop jsbach-dnsmasq.service &&
+            rm -f -- "$DNS_FILE" &&
+            sysctl -q -w "net.ipv4.ip_forward=$forward_before"
+        return
+    fi
+    install -m 0600 "$stage/dnsmasq.conf" "$DNS_FILE" &&
         systemctl restart jsbach-dnsmasq.service &&
         sysctl -q -w net.ipv4.ip_forward=1
 }
 
 load_boot_firewall() {
     local config=$1 ports
-    ports=$(json_query "$config" "json_extract(j,'$.wan.port') || ' ' || (
-        SELECT group_concat(p.value,' ') FROM json_each(j,'$.lan') AS l, json_each(l.value,'$.ports') AS p)") || return 1
+    ports=$(json_query "$config" "json_extract(j,'$.wan.port') || ' ' || coalesce((
+        SELECT group_concat(value,' ') FROM json_tree(j,'$.lan')
+        WHERE type='text' AND (path LIKE '%].ports' OR path LIKE '%].untagged')),'')") || return 1
     validate_config "$config" "$ports" || return 1
     (
         if nft list table inet jsbach >/dev/null 2>&1; then printf 'delete table inet jsbach\n'; fi

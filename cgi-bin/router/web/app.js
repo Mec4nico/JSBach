@@ -11,11 +11,13 @@ const controls = {
 };
 const eventNames = { applied: "Aplicació provisional", confirmed: "Canvi confirmat", reverted: "Canvi revertit", expired: "Reversió automàtica", apply_failed: "Aplicació fallida", reset: "Configuració desactivada" };
 const networkEditors = new Map();
+const networkKinds = ["lan", "bridge", "vlan"];
 let status;
 let planned;
 let busy = false;
 let editRevision;
 let dirty = false;
+let lanEnabled = true;
 
 function notice(message, error = false) {
   get("notice").textContent = message;
@@ -39,6 +41,7 @@ function setView(view, updateHash = true) {
   });
   if (updateHash && location.hash !== "#" + view) history.pushState({}, "", "#" + view);
   if (view === "firewall" || view === "routing") updateZoneOptions();
+  if (view === "vlan") renderVlanGrid();
   setMenu(false);
   window.scrollTo(0, 0);
 }
@@ -73,7 +76,7 @@ function table(id, rows, columns, empty) {
 }
 
 function portChoices() {
-  return (status?.interfaces ?? []).filter((item) => item.ifname !== "lo" && !item.ifname.startsWith("jsb-"));
+  return (status?.interfaces ?? []).filter((item) => !/^(lo$|jsb-|jbv-|jv-)/.test(item.ifname));
 }
 
 function option(value, label = value) {
@@ -106,7 +109,7 @@ function renderStatus() {
   get("interface-names").replaceChildren(...ports.map((item) => option(item.ifname)));
   table("interfaces", ports.map((item) => [
     item.ifname,
-    current?.wan.port === item.ifname ? "WAN" : current?.lan.filter((lan) => lan.ports.includes(item.ifname)).map((lan) => lan.name).join(", ") || "Disponible",
+    current?.wan.port === item.ifname ? "WAN" : current?.lan.filter((lan) => lan.ports.includes(item.ifname) || lan.untagged?.includes(item.ifname)).map((lan) => lan.name).join(", ") || "Disponible",
     (item.addr_info ?? []).filter((address) => address.family === "inet").map((address) => address.local + "/" + address.prefixlen).join(", ") || "—",
     item.flags?.includes("LOWER_UP") ? "Actiu" : item.operstate === "DOWN" ? "Sense enllaç" : item.operstate || "—",
   ]), 4, "No s’han trobat interfícies.");
@@ -118,18 +121,110 @@ function renderStatus() {
   table("events", status.events.map((event) => [
     new Date(event.stamp * 1000).toLocaleString(), event.actor, eventNames[event.action] || event.action,
   ]), 3, "Encara no hi ha canvis registrats.");
+  renderLanState();
   updateDeadline();
 }
 
+function renderLanState() {
+  const current = status?.pending ?? status?.active;
+  const enabled = current && current.lan_enabled !== false;
+  get("lan-state").textContent = !current ? "Sense configuració aplicada."
+    : (enabled ? "Activa" : "Aturada") + " · " + current.lan.length + " xarxes" + (status.pending ? " · canvi provisional" : "");
+  const blocked = busy || !status?.active || Boolean(status.pending);
+  get("lan-start").disabled = blocked || enabled;
+  get("lan-stop").disabled = blocked || !enabled;
+}
+
 function updateEmptyNetworks() {
-  for (const kind of ["lan", "vlan", "dhcp"]) {
+  for (const kind of ["lan", "bridge", "dhcp"]) {
     get(kind + "-empty").hidden = Boolean(get(kind + "-list").childElementCount);
   }
 }
 
-function addNetwork(values, kind) {
+function showNetwork(row, editing) {
+  if (row.dataset.kind === "vlan") {
+    get("vlan-list").querySelectorAll(".lan-edit").forEach((other) => { other.hidden = other !== row; });
+  }
+  row.querySelector(".network-summary").hidden = editing;
+  row.querySelector(".network-fields").hidden = !editing;
+  row.querySelector(".save").hidden = !editing;
+  if (editing) row.querySelector('[data-field="name"]').focus();
+}
+
+function removeNetwork(row) {
+  networkEditors.get(row).dhcp.remove();
+  networkEditors.delete(row);
+  row.remove();
+  updateEmptyNetworks();
+  renderVlanGrid();
+  dirty = true;
+}
+
+function matrixAction(label, callback) {
+  const button = document.createElement("button");
+  button.className = "button quiet";
+  button.type = "button";
+  button.textContent = label;
+  button.addEventListener("click", callback);
+  return button;
+}
+
+function renderVlanGrid() {
+  const entries = [...networkEditors].filter(([row]) => row.dataset.kind === "vlan");
+  const ports = new Set(portChoices().map((item) => item.ifname));
+  for (const [, editor] of entries) for (const port of editor.members.keys()) ports.add(port);
+  const head = get("vlan-head");
+  head.replaceChildren();
+  const header = head.insertRow();
+  for (const label of ["VLAN", ...ports, "Accions"]) {
+    const cell = document.createElement("th");
+    cell.scope = "col";
+    cell.textContent = label;
+    header.append(cell);
+  }
+  const body = get("vlan-rows");
+  body.replaceChildren();
+  get("vlan-empty").hidden = Boolean(entries.length);
+  for (const [editor, { members }] of entries) {
+    const row = body.insertRow();
+    const name = fieldValue(editor, "name") || "Nova VLAN";
+    const vid = fieldValue(editor, "vlan");
+    const title = document.createElement("th");
+    title.scope = "row";
+    title.textContent = (vid ? vid + " · " : "") + name;
+    row.append(title);
+    for (const port of ports) {
+      const select = document.createElement("select");
+      select.className = "vlan-port";
+      select.setAttribute("aria-label", name + " · " + port);
+      select.append(option("", "—"), option("tagged", "T"), option("untagged", "U"));
+      select.value = members.get(port) || "";
+      select.dataset.mode = select.value;
+      select.disabled = port === get("wan-port").value && !select.value;
+      select.addEventListener("change", () => {
+        if (select.value) members.set(port, select.value);
+        else members.delete(port);
+        select.dataset.mode = select.value;
+        if (port === get("wan-port").value) select.disabled = true;
+        networkEditors.get(editor).syncName();
+        dirty = true;
+      });
+      row.insertCell().append(select);
+    }
+    const actions = row.insertCell();
+    actions.className = "matrix-actions";
+    actions.append(
+      matrixAction("Mostra", () => showNetwork(editor, false)),
+      matrixAction("Modifica", () => showNetwork(editor, true)),
+      matrixAction("Esborra", () => removeNetwork(editor)),
+    );
+  }
+}
+
+function addNetwork(values, kind, editing = false) {
   const row = get("lan-template").content.firstElementChild.cloneNode(true);
   const dhcp = get("dhcp-template").content.firstElementChild.cloneNode(true);
+  const members = new Map();
   const fields = {
     ...values, ports: (values.ports ?? []).join(", "), start: values.dhcp?.start, end: values.dhcp?.end,
     reservations: (values.reservations ?? []).map(({ mac, address, name }) => [mac, address, name].filter(Boolean).join(", ")).join("\n"),
@@ -142,8 +237,13 @@ function addNetwork(values, kind) {
   const vid = row.querySelector('[data-field="vlan"]');
   vid.closest("label").hidden = kind !== "vlan";
   if (kind === "vlan") {
-    row.querySelector(".port-label").textContent = "Port troncal";
-    row.querySelector('[data-field="ports"]').placeholder = "eno3";
+    row.querySelector(".network-port-field").hidden = true;
+    row.querySelector(".actions").hidden = true;
+    for (const port of values.ports ?? []) members.set(port, "tagged");
+    for (const port of values.untagged ?? []) members.set(port, "untagged");
+  } else if (kind === "lan") {
+    row.querySelector(".port-label").textContent = "Port";
+    row.querySelector('[data-field="ports"]').placeholder = "eno2";
   }
 
   const enabled = dhcp.querySelector('[data-field="dhcp"]');
@@ -153,23 +253,29 @@ function addNetwork(values, kind) {
   syncDhcp();
 
   const syncName = () => {
-    const name = fieldValue(row, "name") || (kind === "vlan" ? "Nova VLAN" : "Nova LAN");
+    const name = fieldValue(row, "name") || { lan: "Nova LAN", bridge: "Nou bridge", vlan: "Nova VLAN" }[kind];
     row.querySelector(".network-name").textContent = name;
     dhcp.querySelector(".network-name").textContent = name;
     dhcp.querySelector(".network-address").textContent = fieldValue(row, "address");
+    const portLabels = kind === "vlan" ? [...members].map(([port, mode]) => port + " (" + (mode === "tagged" ? "T" : "U") + ")").join(", ")
+      : fieldValue(row, "ports");
+    row.querySelector(".network-summary").textContent = [fieldValue(row, "address"), portLabels].filter(Boolean).join(" · ")
+      || "Assigna una adreça i els ports de la xarxa.";
   };
-  row.addEventListener("input", syncName);
-  syncName();
-  row.querySelector(".remove").addEventListener("click", () => {
-    networkEditors.delete(row);
-    row.remove();
-    dhcp.remove();
-    updateEmptyNetworks();
-    dirty = true;
+  row.addEventListener("input", () => {
+    syncName();
+    if (kind === "vlan") renderVlanGrid();
   });
-  networkEditors.set(row, dhcp);
+  syncName();
+  row.querySelector(".show").addEventListener("click", () => showNetwork(row, false));
+  row.querySelector(".edit").addEventListener("click", () => showNetwork(row, true));
+  row.querySelector(".remove").addEventListener("click", () => removeNetwork(row));
+  row.querySelector(".save").addEventListener("click", reviewDraft);
+  networkEditors.set(row, { dhcp, members, syncName });
   get(kind + "-list").append(row);
   get("dhcp-list").append(dhcp);
+  row.hidden = kind === "vlan";
+  if (editing) showNetwork(row, true);
   updateEmptyNetworks();
 }
 
@@ -231,13 +337,18 @@ function populate(config) {
   get("wan-address").value = wan.address ?? "";
   get("wan-gateway").value = wan.gateway ?? "";
   get("wan-nat").checked = wan.nat !== false;
+  lanEnabled = config?.lan_enabled !== false;
   get("wan-static").hidden = get("wan-mode").value !== "static";
   get("dns").value = (config?.dns ?? []).join(", ");
   networkEditors.clear();
-  for (const kind of ["lan", "vlan", "dhcp"]) get(kind + "-list").replaceChildren();
+  for (const kind of [...networkKinds, "dhcp"]) get(kind + "-list").replaceChildren();
   const networks = config?.lan ?? [{ id: "local", name: "Local", address: "192.168.10.1/24" }];
-  for (const network of networks) addNetwork(network, Number(network.vlan) > 0 ? "vlan" : "lan");
+  for (const network of networks) {
+    const kind = Number(network.vlan) > 0 ? "vlan" : network.ports?.length > 1 ? "bridge" : "lan";
+    addNetwork(network, kind);
+  }
   updateEmptyNetworks();
+  renderVlanGrid();
   for (const group of Object.keys(controls)) {
     get(group).replaceChildren();
     (config?.[group] ?? []).forEach((values) => addPolicy(group, values));
@@ -251,11 +362,17 @@ function collect() {
     wan.address = get("wan-address").value.trim();
     wan.gateway = get("wan-gateway").value.trim();
   }
-  const lan = [...networkEditors].map(([row, dhcp]) => {
+  const lan = [...networkEditors].map(([row, { dhcp, members }]) => {
     const result = {};
     for (const field of ["id", "name", "address"]) result[field] = fieldValue(row, field);
-    result.ports = split(fieldValue(row, "ports"));
-    result.vlan = row.dataset.kind === "vlan" ? Number(fieldValue(row, "vlan")) : 0;
+    if (row.dataset.kind === "vlan") {
+      result.vlan = Number(fieldValue(row, "vlan"));
+      result.ports = [...members.keys()].filter((port) => members.get(port) === "tagged");
+      result.untagged = [...members.keys()].filter((port) => members.get(port) === "untagged");
+    } else {
+      result.vlan = 0;
+      result.ports = split(fieldValue(row, "ports"));
+    }
     if (dhcp.querySelector('[data-field="dhcp"]').checked) {
       result.dhcp = { start: fieldValue(dhcp, "start"), end: fieldValue(dhcp, "end") };
       result.reservations = fieldValue(dhcp, "reservations").split("\n").filter((line) => line.trim()).map((line) => {
@@ -265,7 +382,7 @@ function collect() {
     }
     return result;
   });
-  const result = { wan, lan, dns: split(get("dns").value) };
+  const result = { wan, lan, lan_enabled: lanEnabled, dns: split(get("dns").value) };
   for (const [group, definition] of Object.entries(controls)) {
     result[group] = selectAll(".policy-edit", get(group)).map((row) => {
       const entry = {};
@@ -280,16 +397,37 @@ function collect() {
 }
 
 function reviewDraft() {
-  for (const row of networkEditors.keys()) {
-    if (row.dataset.kind !== "vlan") continue;
-    const vid = row.querySelector('[data-field="vlan"]');
-    if (vid.valueAsNumber >= 1 && vid.checkValidity()) continue;
-    setView("vlan");
-    notice("Cada VLAN necessita un VID entre 1 i 4094.", true);
-    vid.focus();
+  for (const [row, { members }] of networkEditors) {
+    if (row.dataset.kind === "vlan") {
+      const vid = row.querySelector('[data-field="vlan"]');
+      const valid = vid.valueAsNumber >= 1 && vid.checkValidity();
+      if (valid && members.size) continue;
+      setView("vlan");
+      showNetwork(row, !valid);
+      notice(valid ? "Assigna almenys un port a cada VLAN." : "Cada VLAN necessita un VID entre 1 i 4094.", true);
+      if (!valid) vid.focus();
+      return;
+    }
+    const ports = row.querySelector('[data-field="ports"]');
+    const count = split(ports.value).length;
+    const bridge = row.dataset.kind === "bridge";
+    if ((bridge && count >= 2) || (!bridge && count === 1)) continue;
+    setView("lan");
+    showNetwork(row, true);
+    notice(bridge ? "Cada bridge necessita almenys dos ports." : "Una connexió directa necessita un sol port.", true);
+    ports.focus();
     return;
   }
   action("review", collect());
+}
+
+function changeLanState(enabled) {
+  if (!status?.active || status.pending) return;
+  if (dirty) {
+    notice("Revisa els canvis que tens pendents abans de canviar l’estat de la LAN.", true);
+    return;
+  }
+  action("review", { ...status.active, lan_enabled: enabled });
 }
 
 function updateDeadline() {
@@ -305,16 +443,20 @@ function updateDeadline() {
 function setBusy(value) {
   busy = value;
   selectAll(".review, #refresh, #revert, #apply").forEach((button) => { button.disabled = value; });
+  renderLanState();
   updateDeadline();
 }
 
 function loadState(data, reset = false) {
+  const oldPorts = portChoices().map((item) => item.ifname).join();
   status = data;
   renderStatus();
-  if (!dirty || reset) {
+  if (reset || (!dirty && editRevision !== data.revision)) {
     populate(data.pending ?? data.active);
     editRevision = data.revision;
     dirty = false;
+  } else if (oldPorts !== portChoices().map((item) => item.ifname).join()) {
+    renderVlanGrid();
   }
 }
 
@@ -331,14 +473,14 @@ async function refresh(quiet = false) {
   } finally { setBusy(false); }
 }
 
-async function action(name, config) {
+async function action(name, config, reviewedRevision) {
   if (busy) return;
   setBusy(true);
   try {
-    const revision = ["review", "apply"].includes(name) ? editRevision : status?.revision;
+    const revision = name === "apply" ? reviewedRevision : name === "review" ? editRevision : status?.revision;
     const data = await request(name, config, revision);
     if (name === "review") {
-      planned = config;
+      planned = { config, revision };
       get("review-dialog").showModal();
     } else {
       loadState(data, true);
@@ -372,8 +514,15 @@ window.addEventListener("hashchange", () => setView(location.hash.slice(1), fals
 get("refresh").addEventListener("click", () => refresh());
 selectAll("[data-editable]").forEach((page) => page.addEventListener("input", () => { dirty = true; }));
 get("wan-mode").addEventListener("change", () => { get("wan-static").hidden = get("wan-mode").value !== "static"; });
-for (const kind of ["lan", "vlan"]) {
-  get("add-" + kind).addEventListener("click", () => { addNetwork({}, kind); dirty = true; });
+get("wan-port").addEventListener("change", renderVlanGrid);
+get("lan-start").addEventListener("click", () => changeLanState(true));
+get("lan-stop").addEventListener("click", () => changeLanState(false));
+for (const kind of networkKinds) {
+  get("add-" + kind).addEventListener("click", () => {
+    addNetwork({}, kind, true);
+    if (kind === "vlan") renderVlanGrid();
+    dirty = true;
+  });
 }
 selectAll("[data-add]").forEach((button) => button.addEventListener("click", () => {
   addPolicy(button.dataset.add);
@@ -381,7 +530,10 @@ selectAll("[data-add]").forEach((button) => button.addEventListener("click", () 
   dirty = true;
 }));
 selectAll(".review").forEach((button) => button.addEventListener("click", reviewDraft));
-get("apply").addEventListener("click", () => { get("review-dialog").close(); action("apply", planned); });
+get("apply").addEventListener("click", () => {
+  get("review-dialog").close();
+  action("apply", planned.config, planned.revision);
+});
 get("cancel").addEventListener("click", () => get("review-dialog").close());
 get("confirm").addEventListener("click", () => action("confirm"));
 get("revert").addEventListener("click", () => action("revert"));

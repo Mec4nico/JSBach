@@ -26,10 +26,16 @@ En el cliente, abre [localhost:8080/jsbach/](http://localhost:8080/jsbach/). Si 
 ### Primera configuración
 
 1. En **WAN**, asigna el puerto conectado al equipo aguas arriba. Selecciona DHCP o introduce IPv4, prefijo y puerta de enlace.
-2. En **LAN**, añade el puerto conectado al switch y una subred distinta de la WAN, por ejemplo `192.168.10.1/24`. Varios puertos sin etiqueta forman un bridge. En **VLAN**, selecciona un puerto troncal y asigna un VID entre 1 y 4094. Un puerto puede llevar varias redes etiquetadas y una red directa. Los puertos de un bridge se asignan a ese bridge.
+2. En **LAN**, añade el puerto conectado al switch y una subred distinta de la WAN, por ejemplo `192.168.10.1/24`. Usa **Connexions directes** para un solo puerto y **Bridges** para unir varios. En **VLAN**, asigna un VID entre 1 y 4094 y selecciona los puertos en la cuadrícula.
 3. En **DHCP**, activa la asignación de direcciones para cada red que la necesite. Para el ejemplo anterior puedes usar `192.168.10.50` a `192.168.10.199`. Las reservas usan un par MAC e IPv4 de la misma subred y fuera de ese rango, con un nombre opcional. En **DNS**, elige los servidores ascendentes.
 4. En **Enrutament**, configura NAT y las rutas IPv4 a través de una puerta de enlace de la LAN. En **Tallafoc**, abre los flujos entre redes que necesites y añade redirecciones TCP/UDP de la WAN.
 5. Pulsa **Revisa els canvis** y **Aplica el pla** para enviar los ajustes de todas las secciones juntos. Comprueba que tu equipo LAN obtiene dirección, ve su puerta de enlace y tiene la conectividad esperada. Pulsa **Confirma el canvi** en 120 segundos para conservar el plan. El temporizador comprueba las expiraciones cada 15 segundos.
+
+### Estado LAN y cuadrícula VLAN
+
+- En **LAN → Estat** puedes iniciar o parar las redes locales. La parada conserva el plan y suspende sus interfaces, DHCP/DNS, NAT y la entrada de redirecciones. Iniciar vuelve a aplicar las redes guardadas. Confirma el cambio desde una consola o por el panel local si dependes de la LAN para acceder.
+- En **LAN → Configuració**, puedes mostrar, modificar, borrar o añadir conexiones directas y bridges. **Guarda** revisa el plan completo antes de enviarlo.
+- En **VLAN**, cada fila corresponde a una red y cada columna a un puerto. **T** conserva la etiqueta en un troncal, **U** conecta equipos que esperan tráfico sin etiqueta y **—** excluye el puerto. Los puertos de acceso y los miembros de un bridge directo se reservan para esa red. Los puertos troncales pueden transportar varios VID. [Guía de VLAN de TP-Link Omada](https://www.tp-link.com/us/document/13208/)
 
 ### Dependencias
 

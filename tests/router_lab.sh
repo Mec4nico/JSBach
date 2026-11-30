@@ -56,3 +56,8 @@ if http "$guest" http://10.20.0.10:8000/ 2>/dev/null; then exit 1; fi
 http "$home" http://192.0.2.2:8000/
 http "$wan" http://192.0.2.1:8443/
 printf 'PASS: LAN policy, downstream route, WAN NAT and port forwarding\n'
+LAN_ENABLED=0
+{ printf 'delete table inet jsbach\n'; firewall_config; } | nft -f -
+if http "$home" http://192.0.2.2:8000/ 2>/dev/null; then exit 1; fi
+if http "$wan" http://192.0.2.1:8443/ 2>/dev/null; then exit 1; fi
+printf 'PASS: stopping LAN blocks forwarding, NAT and WAN port forwards\n'

@@ -12,8 +12,14 @@ lan_addresses() {
     done <<< "$(route_rows)"
 }
 
+vlan_link() {
+    local key
+    key=$(printf '%s|%s|%s' "$1" "$2" "$3" | sha256sum) || return 1
+    printf 'jv-%s' "${key:0:12}"
+}
+
 netplan_config() {
-    local rows id name address vlan ports start end port dns_list= item csv
+    local rows id name address vlan ports start end untagged port dns_list= item csv member members
     local -A ethernets=() bridges=() vlans=() emitted=()
     rows=$(lan_rows)
     printf 'network:\n  version: 2\n  ethernets:\n'
@@ -28,17 +34,19 @@ netplan_config() {
         done <<< "$(config_query "value" ", json_each(j,'$.dns')")"
         if [[ -n $dns_list ]]; then printf '      nameservers:\n        addresses: [%s]\n' "$dns_list"; fi
     fi
-    while IFS='|' read -r id name address vlan ports start end; do
+    [[ $LAN_ENABLED == 1 ]] || return 0
+    while IFS='|' read -r id name address vlan ports start end untagged; do
         if [[ $vlan != 0 ]]; then
-            vlans[$id]=$vlan
+            if [[ -n $ports ]]; then vlans[$id]=$vlan; fi
+            bridges[$id]=1
         elif [[ $ports == *' '* ]]; then
             bridges[$id]=1
         else
             ethernets[$ports]=$id
         fi
     done <<< "$rows"
-    while IFS='|' read -r id name address vlan ports start end; do
-        for port in $ports; do
+    while IFS='|' read -r id name address vlan ports start end untagged; do
+        for port in $ports $untagged; do
             [[ -z ${emitted[$port]+set} ]] || continue
             emitted[$port]=1
             printf '    "%s":\n' "$port"
@@ -52,20 +60,32 @@ netplan_config() {
     done <<< "$rows"
     if (( ${#bridges[@]} )); then
         printf '  bridges:\n'
-        while IFS='|' read -r id name address vlan ports start end; do
+        while IFS='|' read -r id name address vlan ports start end untagged; do
             [[ -n ${bridges[$id]+set} ]] || continue
             csv=
-            for port in $ports; do csv+="${csv:+, }\"$port\""; done
+            members=$ports
+            if [[ $vlan != 0 ]]; then
+                members=
+                for port in $ports; do
+                    member=$(vlan_link "$id" "$vlan" "$port") || return 1
+                    members+=" $member"
+                done
+                members+=" $untagged"
+            fi
+            for member in $members; do csv+="${csv:+, }\"$member\""; done
             printf '    "%s":\n      interfaces: [%s]\n' "${LAN_DEVICE[$id]}" "$csv"
             lan_addresses "$id" "$address"
         done <<< "$rows"
     fi
     if (( ${#vlans[@]} )); then
         printf '  vlans:\n'
-        while IFS='|' read -r id name address vlan ports start end; do
+        while IFS='|' read -r id name address vlan ports start end untagged; do
             [[ -n ${vlans[$id]+set} ]] || continue
-            printf '    "%s":\n      id: %s\n      link: "%s"\n' "${LAN_DEVICE[$id]}" "$vlan" "$ports"
-            lan_addresses "$id" "$address"
+            for port in $ports; do
+                member=$(vlan_link "$id" "$vlan" "$port") || return 1
+                printf '    "%s":\n      id: %s\n      link: "%s"\n' "$member" "$vlan" "$port"
+                lan_addresses "" ""
+            done
         done <<< "$rows"
     fi
 }
@@ -96,6 +116,17 @@ firewall_config() {
     fi
     printf '    iifname "%s" drop\n  }\n' "$WAN_PORT"
     printf '  chain forward {\n    type filter hook forward priority filter; policy accept;\n'
+    if [[ $LAN_ENABLED == 0 ]]; then
+        local ports
+        ports=$(config_query "DISTINCT value" ", json_tree(j,'$.lan') WHERE type='text' AND (path LIKE '%].ports' OR path LIKE '%].untagged')") || return 1
+        while IFS= read -r port; do
+            [[ -n $port ]] || continue
+            printf '    iifname "%s" drop\n    oifname "%s" drop\n' "$port" "$port"
+        done <<< "$ports"
+        printf '    iifname { %s } drop\n    oifname { %s } drop\n    iifname "%s" drop\n    oifname "%s" drop\n  }\n}\n' \
+            "$lan_set" "$lan_set" "$WAN_PORT" "$WAN_PORT"
+        return
+    fi
     printf '    iifname { %s, "%s" } ct state established,related accept\n' "$lan_set" "$WAN_PORT"
     for id in "${LAN_IDS[@]}"; do
         printf '    iifname "%s" oifname "%s" ip saddr %s accept\n' \
@@ -138,7 +169,7 @@ firewall_config() {
 }
 
 dns_config() {
-    local id name cidr vlan ports start end server dns_list mac addr
+    local id name cidr vlan ports start end untagged server dns_list mac addr
     printf 'bind-dynamic\nexcept-interface=lo\nno-dhcp-interface=%s\ndomain-needed\nbogus-priv\n' "$WAN_PORT"
     printf 'user=jsbach-dns\ngroup=jsbach-dns\ndhcp-leasefile=%s/dnsmasq.leases\n' "${LEASE_DIR:-/var/lib/jsbach-dns}"
     dns_list=$(config_query "value" ", json_each(j,'$.dns')")
@@ -146,7 +177,7 @@ dns_config() {
         printf 'no-resolv\n'
         while IFS= read -r server; do printf 'server=%s\n' "$server"; done <<< "$dns_list"
     fi
-    while IFS='|' read -r id name cidr vlan ports start end; do
+    while IFS='|' read -r id name cidr vlan ports start end untagged; do
         printf 'interface=%s\n' "${LAN_DEVICE[$id]}"
         [[ -n $start ]] || continue
         valid_cidr "$cidr"

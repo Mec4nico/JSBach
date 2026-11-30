@@ -40,7 +40,7 @@ valid_cidr() {
 as_ip() { printf '%d.%d.%d.%d' "$(($1 >> 24 & 255))" "$(($1 >> 16 & 255))" "$(($1 >> 8 & 255))" "$(($1 & 255))"; }
 
 valid_port() {
-    [[ $1 =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,14}$ && $1 != lo && $1 != jsb-* ]] &&
+    [[ $1 =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,14}$ && $1 != lo && $1 != jsb-* && $1 != jbv-* && $1 != jv-* ]] &&
         [[ " $2 " == *" $1 "* ]]
 }
 
@@ -49,7 +49,8 @@ port_number() { [[ $1 =~ ^[1-9][0-9]{0,4}$ ]] && (( $1 <= 65535 )); }
 lan_rows() {
     config_query "json_extract(value,'$.id'), json_extract(value,'$.name'), json_extract(value,'$.address'), coalesce(json_extract(value,'$.vlan'),0),
       (SELECT group_concat(port.value, ' ') FROM json_each(lan.value,'$.ports') AS port),
-      json_extract(value,'$.dhcp.start'), json_extract(value,'$.dhcp.end')" \
+      json_extract(value,'$.dhcp.start'), json_extract(value,'$.dhcp.end'),
+      (SELECT group_concat(port.value,' ') FROM json_each(lan.value,'$.untagged') AS port)" \
         ", json_each(j,'$.lan') AS lan"
 }
 
@@ -71,6 +72,7 @@ validate_shape() {
         AND json_type(j,'$.wan.port') = 'text'
         AND json_type(j,'$.wan.mode') = 'text'
         AND coalesce(json_type(j,'$.wan.nat'),'true') IN ('true','false')
+        AND coalesce(json_type(j,'$.lan_enabled'),'true') IN ('true','false')
         AND json_type(j,'$.lan') = 'array' AND json_array_length(j,'$.lan') BETWEEN 1 AND 16
         AND coalesce(json_type(j,'$.dns'),'array') = 'array' AND coalesce(json_array_length(j,'$.dns'),0) <= 4
         AND coalesce(json_type(j,'$.rules'),'array') = 'array' AND coalesce(json_array_length(j,'$.rules'),0) <= 64
@@ -90,18 +92,20 @@ validate_shape() {
           OR coalesce(json_type(l.value,'$.reservations'),'array') != 'array'
           OR coalesce(json_array_length(l.value,'$.reservations'),0) > 64
           OR coalesce(json_type(l.value,'$.ports'),'') != 'array'
-          OR json_array_length(l.value,'$.ports') NOT BETWEEN 1 AND 8
-          OR EXISTS (SELECT 1 FROM json_each(l.value,'$.ports') AS p WHERE p.type != 'text' OR p.value GLOB '* *'))") || return 1
+          OR coalesce(json_type(l.value,'$.untagged'),'array') != 'array'
+          OR json_array_length(l.value,'$.ports') + coalesce(json_array_length(l.value,'$.untagged'),0) NOT BETWEEN 1 AND 8
+          OR EXISTS (SELECT 1 FROM json_each(l.value,'$.ports') AS p WHERE p.type != 'text' OR p.value = '' OR p.value GLOB '* *')
+          OR EXISTS (SELECT 1 FROM json_each(l.value,'$.untagged') AS p WHERE p.type != 'text' OR p.value = '' OR p.value GLOB '* *'))") || return 1
     [[ $result == 1 ]]
 }
 
 validate_config() {
-    local interfaces=$2 id name cidr vlan ports start end port key previous lan_rows_text
+    local interfaces=$2 id name cidr vlan ports start end untagged port key previous lan_rows_text
     local wan_start=-1 wan_end=-1 pool_start address dns_rows
     CONFIG_SQL=$(sql_text "$1")
     validate_shape || { fail 'Format de configuració incorrecte.'; return 1; }
-    IFS='|' read -r WAN_PORT WAN_MODE WAN_ADDRESS WAN_GATEWAY WAN_NAT < <(
-        config_query "json_extract(j,'$.wan.port'),json_extract(j,'$.wan.mode'),json_extract(j,'$.wan.address'),json_extract(j,'$.wan.gateway'),coalesce(json_extract(j,'$.wan.nat'),1)")
+    IFS='|' read -r WAN_PORT WAN_MODE WAN_ADDRESS WAN_GATEWAY WAN_NAT LAN_ENABLED < <(
+        config_query "json_extract(j,'$.wan.port'),json_extract(j,'$.wan.mode'),json_extract(j,'$.wan.address'),json_extract(j,'$.wan.gateway'),coalesce(json_extract(j,'$.wan.nat'),1),coalesce(json_extract(j,'$.lan_enabled'),1)")
     valid_port "$WAN_PORT" "$interfaces" || { fail 'Tria una interfície WAN disponible.'; return 1; }
     case $WAN_MODE in
         dhcp) ;;
@@ -117,18 +121,26 @@ validate_config() {
     declare -ga LAN_IDS=()
     local -A used=() bridge_ports=()
     lan_rows_text=$(lan_rows) || return 1
-    while IFS='|' read -r id name cidr vlan ports start end; do
+    while IFS='|' read -r id name cidr vlan ports start end untagged; do
         [[ $id =~ ^[a-z0-9][a-z0-9-]{0,9}$ && $name =~ [^[:space:]] && -z ${LAN_DEVICE[$id]+set} ]] ||
             { fail 'Cada xarxa necessita un identificador únic i un nom.'; return 1; }
-        [[ $vlan =~ ^[0-9]{1,4}$ ]] && (( vlan <= 4094 )) && [[ $vlan == 0 || $ports != *' '* ]] ||
-            { fail 'Una VLAN etiquetada necessita un port i un VID entre 1 i 4094.'; return 1; }
+        [[ $vlan =~ ^[0-9]{1,4}$ ]] && (( vlan <= 4094 )) && [[ $vlan != 0 || ( -n $ports && -z $untagged ) ]] ||
+            { fail 'Un VID ha d’estar entre 1 i 4094. Els ports d’accés només es configuren en una VLAN.'; return 1; }
         for port in $ports; do
             valid_port "$port" "$interfaces" && [[ $port != "$WAN_PORT" ]] ||
                 { fail "Port LAN incorrecte: $port."; return 1; }
             key=$port/$vlan
             [[ -z ${used[$key]+set} ]] || { fail "Port o VLAN repetit: $key."; return 1; }
             used[$key]=1
-            if [[ $ports == *' '* ]]; then bridge_ports[$port]=1; fi
+            if [[ $vlan == 0 && $ports == *' '* ]]; then bridge_ports[$port]=1; fi
+        done
+        for port in $untagged; do
+            valid_port "$port" "$interfaces" && [[ $port != "$WAN_PORT" ]] ||
+                { fail "Port d’accés incorrecte: $port."; return 1; }
+            key=$port/0
+            [[ -z ${used[$key]+set} ]] || { fail "El port $port ja pertany a una xarxa sense etiqueta."; return 1; }
+            used[$key]=1
+            bridge_ports[$port]=1
         done
         valid_cidr "$cidr" && (( CIDR_HOST > CIDR_START && CIDR_HOST < CIDR_END )) ||
             { fail "Adreça LAN incorrecta: $name."; return 1; }
@@ -148,14 +160,16 @@ validate_config() {
         fi
         LAN_IDS+=("$id")
         LAN_DEVICE[$id]=$ports
-        if [[ $vlan != 0 || $ports == *' '* ]]; then LAN_DEVICE[$id]=jsb-$id; fi
+        if [[ $vlan != 0 ]]; then LAN_DEVICE[$id]=jbv-$id
+        elif [[ $ports == *' '* ]]; then LAN_DEVICE[$id]=jsb-$id
+        fi
         LAN_NETWORK[$id]="$(as_ip "$CIDR_START")/$CIDR_PREFIX"
         LAN_START[$id]=$CIDR_START; LAN_END[$id]=$CIDR_END; LAN_IP[$id]=$CIDR_HOST
     done <<< "$lan_rows_text"
     for key in "${!used[@]}"; do
         port=${key%/*}
         if [[ $key != */0 && -n ${bridge_ports[$port]+set} ]]; then
-            fail 'Un port que pertany a un bridge no pot allotjar una VLAN etiquetada.'; return 1
+            fail 'Un port d’accés o membre d’un bridge no pot ser també troncal.'; return 1
         fi
     done
     dns_rows=$(config_query "value" ", json_each(j,'$.dns')") || return 1

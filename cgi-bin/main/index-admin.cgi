@@ -1,7 +1,6 @@
 #!/bin/bash
 
-echo "Content-Type:text/html;charset=utf-8"
-echo ""
+printf 'Content-Type: text/html; charset=utf-8\n\n'
 echo "<html>"
 echo "<head>"
 echo "<title>Administrant el Router</title>"
@@ -15,6 +14,10 @@ echo "<body link='#E9AB17' vlink='#E9AB17' alink='#E9AB17'>"
 
 PROMPT=$(echo "prompt" | nc 127.0.0.1 1234)
 echo "<h2 align="center">Administrant el Router "$HOSTNAME" amb "$DIR_PROJECTE" "$PROMPT"</h2>"
+
+if [[ "$JSBACH_PREVIEW" == 1 ]]; then
+	echo '<p>Vista prèvia local. Les accions de xarxa són simulades.</p>'
+fi
 
 echo "<script>"
 

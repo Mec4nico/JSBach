@@ -1,11 +1,12 @@
 #!/bin/bash
 
+printf 'Content-Type: text/html; charset=utf-8\n\n'
 
 /bin/cat << EOM
 
 <html>
 <head>
-<meta http-equiv=Content-Type content="text/html; charset=windows-1252">
+<meta charset="UTF-8">
 <meta content="MSHTML 6.00.2900.3660" name=GENERATOR> 
 
 EOM

@@ -8,14 +8,13 @@ echo ""
 # --- Funció per obtenir interfícies Ethernet (sense lo ni wifi) ---
 # Ara utilitzem la funció centralitzada fnc_interfaces_ethernet de funcions
 
-CONFIGURACIO=$(echo "wan configurar mostrar" |nc 127.0.0.1 1234)
-conf_int=$(echo "$CONFIGURACIO" | tr -s ' ' | cut -d' ' -f1)
-conf_mode=$(echo "$CONFIGURACIO" | tr -s ' ' | cut -d' ' -f2)
+CONFIGURACIO=$(echo "wan configurar mostrar parametres" |nc 127.0.0.1 1234)
+conf_mode=$(echo "$CONFIGURACIO" | tr -s ' ' | cut -d' ' -f1)
+conf_int=$(echo "$CONFIGURACIO" | tr -s ' ' | cut -d' ' -f2)
 if [[ "$conf_mode" == "manual" ]]; then
     conf_ip=$(echo "$CONFIGURACIO" | tr -s ' ' | cut -d' ' -f3)
-    conf_masc=$(echo "$CONFIGURACIO" | tr -s ' ' | cut -d' ' -f4)
-    conf_pe=$(echo "$CONFIGURACIO" | tr -s ' ' | cut -d' ' -f5)
-    conf_dns=$(echo "$CONFIGURACIO" | tr -s ' ' | cut -d' ' -f6)
+    conf_pe=$(echo "$CONFIGURACIO" | tr -s ' ' | cut -d' ' -f4)
+    conf_dns=$(echo "$CONFIGURACIO" | tr -s ' ' | cut -d' ' -f5)
 fi
 
 # --- Inici HTML ---
@@ -43,6 +42,8 @@ function toggleManual() {
 </script>
 </head>
 <body>
+
+
 <h2>Configuració de la interfície WAN</h2>
 
 <form action="/jsbach/wan/wan.cgi" method="get">
@@ -98,12 +99,6 @@ cat << 'EOF'
 EOF
 echo '<input type="text" name="ip" value='$conf_ip'><br><br>'
 cat << 'EOF'
-
-  <label>Màscara:</label><br>
-EOF
-echo ' <input type="text" name="masc" value='$conf_masc'><br><br>'
-cat << 'EOF'
-
   <label>Porta d'enllaç:</label><br>
 EOF
 echo ' <input type="text" name="pe" value='$conf_pe'><br><br>'

@@ -15,9 +15,7 @@ fnc_wan_config_guardar_dhcp() {
 		exit 1
 	fi
 
-	WAN_INT=$1
-	shift
-	 
+	WAN_INT=$1	 
 	(
 		echo "WAN_MODE=dhcp"
 		echo "WAN_INT=$WAN_INT"

@@ -29,12 +29,13 @@ case $comand in
 				int=$(echo "$QUERY_STRING" | sed -n 's/^.*int=\([^&]*\).*$/\1/p')
 				if [[ "$mode" == "manual" ]]; then
 				    ip=$(echo "$QUERY_STRING" | sed -n 's/^.*ip=\([^&]*\).*$/\1/p')
-				    masc=$(echo "$QUERY_STRING" | sed -n 's/^.*masc=\([^&]*\).*$/\1/p')
+				    ip=$(printf '%b' "${ip//%/\\x}")
 				    pe=$(echo "$QUERY_STRING" | sed -n 's/^.*pe=\([^&]*\).*$/\1/p')
+				    pe=$(printf '%b' "${pe//%/\\x}")
 				    dns=$(echo "$QUERY_STRING" | sed -n 's/^.*dns=\([^&]*\).*$/\1/p')
 				fi
-				echo "wan $comand $opcio $mode $int $ip $masc $pe $dns"
-				echo "$(echo "wan $comand $opcio $mode $int $ip $masc $pe $dns"|nc 127.0.0.1 1234)"
+				echo "wan $comand $opcio $mode $int $ip $pe $dns"
+				echo "$(echo "wan $comand $opcio $mode $int $ip $pe $dns"|nc 127.0.0.1 1234)"
 			;;
 		esac
 		;;

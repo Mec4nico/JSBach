@@ -1,6 +1,7 @@
 #!/bin/bash
 
 echo "Content-Type:text/html;charset=utf-8"
+echo ""
 echo "<html>"
 echo "<head>"
 echo "<title>Administrant el Router</title>"
@@ -21,10 +22,10 @@ echo "<script>"
 
 ######################################################################### 
 #Exemple nova funcio
-#echo "function wan(){"
-#echo "window.top.frames['menu'].location.href='/jsbach/wan/wan-menu.cgi';"
-#echo "window.top.frames['body'].location.href='/jsbach/wan/wan.cgi?comand=estat&';"
-#echo "}"
+echo "function wan(){"
+echo "window.top.frames['menu'].location.href='/jsbach/wan/wan-menu.cgi';"
+echo "window.top.frames['body'].location.href='/jsbach/wan/wan.cgi?comand=estat&';"
+echo "}"
 #########################################################################
 
 echo "</script>"
@@ -35,7 +36,7 @@ echo "  <td>"
 #nou boto
 ######################################################################### 
 #Exemple nou boto
-#echo "      <button onclick="wan()">WAN</button>"
+echo "  <button onclick='wan()'>WAN</button>"
 #########################################################################
 echo "  </td>"
 echo "  </tr>"

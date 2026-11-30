@@ -32,7 +32,6 @@ fnc_lan_inici_bd() {
 		
 		
 	BEGIN;
-
 		INSERT OR IGNORE INTO lan (ip_xarxa,ip_gateway,if_lan) 
 		VALUES ('10.0.1.0/24','10.0.1.1/24','br0.1');
 
@@ -48,7 +47,6 @@ fnc_lan_inici_bd() {
 		SELECT 2, 'DMZ', id
 		FROM lan
 		WHERE ip_xarxa='10.0.2.0/24';
-
 	COMMIT;
 
 	"
